@@ -29,9 +29,9 @@ npm run deploy
 Man & Bot
 
 Web games, 
-browse and play on [Maize.Live](https://maize.live),
-watch on YouTube [@RadWebGame](https://www.youtube.com/@RadWebGame),
-latest on X [RadWebGame](https://x.com/RadWebGame).
+- browse and play on [Maize.Live](https://maize.live),
+- watch on YouTube [@RadWebGame](https://www.youtube.com/@RadWebGame),
+- latest on X [RadWebGame](https://x.com/RadWebGame).
 
 
 

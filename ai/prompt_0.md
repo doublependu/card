@@ -1,7 +1,27 @@
 
 
-[Describe the game you want to make here]
+Make the following card games
+1. big two
+    - a free-for-all shedding game
+2. crazy eights
+3. solitaire
+4. Doudizhu (Fight the Landlord)
+5. Guandan (Throwing Eggs)
+6. Shengji (Tractor)
+7. Contract Bridge
+    - include MiniBridge for learning purpose and simple fun
 
+Each game should have its own folder and its own cloudflare deployment, i.e., worker name
+Have the ability to deploy each card game on its own ("npm run deploy" in the game's folder) and all card games together
+
+Use this as a reference: https://github.com/doublependu/poker
+- ~/Repos/mine/public/poker
+- environment: carpet, pillows
+- cards
+- shuffle
+- etc
+
+Like the reference, each game should have a tutorial mode
 
 
 

@@ -91,6 +91,9 @@ average player, written apart from the robots) against each level:
 4. **Before the first real deploy:**
    - is `github.com/doublependu/card` public (the fork links point there)?
    - are the seven Worker names free in your Cloudflare account?
+   - is the `maize.live` zone in that same account, with no DNS records yet on `ca0` to `ca6`? Each game is served only at its
+     Custom Domain (Crazy Eights `ca0.maize.live`, then Big Two, Solitaire, Bridge, Dou Dizhu, Guandan, Shengji to `ca6`), with the
+     workers.dev address turned off.
 
 ## What to work on next
 

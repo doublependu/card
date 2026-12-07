@@ -2,7 +2,11 @@
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "doudizhu",
   "compatibility_date": "2026-12-01",
+  // Served only at its own subdomain of maize.live: no <name>.<account>.workers.dev address and no preview URLs.
+  // A Custom Domain: Cloudflare creates the DNS record and certificate on deploy (the maize.live zone must be in the same account).
+  "workers_dev": false,
   "preview_urls": false,
+  "routes": [{ "pattern": "ca4.maize.live", "custom_domain": true }],
   // An assets-only Worker: Cloudflare serves dist/ from the edge, with no script on the request path
   "assets": { "directory": "./dist", "not_found_handling": "none" }
 }

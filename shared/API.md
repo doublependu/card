@@ -14,7 +14,7 @@ table, the play scripts and the lessons work without changes here.
 games/<id>/
   package.json        name @card/<id>; scripts point at ../../shared/tools
   vite.config.js      makeConfig({ id, title, pinyin, chinese, tagline, accent, port, versionCorner })
-  wrangler.jsonc      an assets-only Worker serving ./dist; "preview_urls": false
+  wrangler.jsonc      an assets-only Worker serving ./dist at its Custom Domain caN.maize.live; "workers_dev" and "preview_urls" false
   index.html          <!--card:shell--> and <script type="module" src="./src/main.js">
   src/main.js         boot(game)
   src/game.js         the definition (below)

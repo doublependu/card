@@ -27,11 +27,11 @@ npm run build      # dist/ (the site) and dist/crazy-eights.html (the single-fil
 npm run play -- solid normal 5     # plays through the interface in Chrome; video in recordings/crazy-eights/
 npm run lessons    # every lesson finished through the interface
 npm run viewports  # small phone to ultrawide, turning mid-hand
-npm run deploy     # build, then wrangler deploy (needs your Cloudflare login)
+npm run deploy     # build, then wrangler deploy to https://ca0.maize.live (needs your Cloudflare login)
 ```
 
 ## Fork it
 
-Copy this folder to `games/<your-game>/`, change the `name` in `package.json` and `wrangler.jsonc`, the title and port in
-`vite.config.js`, and replace `src/rules`, `src/bots`, `src/play.js` and `src/lessons.js`. `shared/API.md` lists what the table,
-hand, shell and lesson engine give you.
+Copy this folder to `games/<your-game>/`, change the `name` in `package.json` and `wrangler.jsonc` (and point its `routes` at your
+own domain), the title and port in `vite.config.js`, and replace `src/rules`, `src/bots`, `src/play.js` and `src/lessons.js`.
+`shared/API.md` lists what the table, hand, shell and lesson engine give you.

@@ -37,13 +37,13 @@ npm run play -- solid normal 5     # plays through the interface in Chrome; vide
 npm run lessons    # every lesson finished through the interface
 npm run viewports  # small phone to ultrawide, turning mid-hand
 npm run look       # screenshots of the menu and a hand in play at each graphics level
-npm run deploy     # build, then wrangler deploy (needs your Cloudflare login)
+npm run deploy     # build, then wrangler deploy to https://ca4.maize.live (needs your Cloudflare login)
 ```
 
 ## Fork it
 
-Copy this folder to `games/<your-game>/`. Change the `name` in `package.json` and `wrangler.jsonc`, and the title and port in
-`vite.config.js`. Then replace `src/rules`, `src/bots`, `src/play.js` and `src/lessons.js`.
+Copy this folder to `games/<your-game>/`. Change the `name` in `package.json` and `wrangler.jsonc` (and point its `routes` at your
+own domain), and the title and port in `vite.config.js`. Then replace `src/rules`, `src/bots`, `src/play.js` and `src/lessons.js`.
 
 For another climbing game with an auction or teams (Run Fast 跑得快, four-player Fight the Landlord, Throwing Eggs), start with `classify`, `beats`
 and the auction in `src/rules/doudizhu.js`. The rank-count planner in `src/bots/plan.js` suits any game where suits don't matter. The

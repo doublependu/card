@@ -42,7 +42,7 @@ npm run viewports  # small phone to ultrawide, turning mid-hand
 
 ## Fork it
 
-Copy this folder to `games/<your-game>/`, change the `name` in `package.json` and `wrangler.jsonc`, the title and port in
-`vite.config.js`, and replace `src/rules`, `src/bots`, `src/play.js` and `src/lessons.js`. For another game with combination leads
-over tricks (Tractor's cousins: Zhaopengyou, Sheng Ji with three packs), `src/rules/combos.js` and the trick loop in
-`src/rules/shengji.js` carry over; change the deal, the declaring and the scoring.
+Copy this folder to `games/<your-game>/`, change the `name` in `package.json` and `wrangler.jsonc` (and point its `routes` at your
+own domain), the title and port in `vite.config.js`, and replace `src/rules`, `src/bots`, `src/play.js` and `src/lessons.js`. For
+another game with combination leads over tricks (Tractor's cousins: Zhaopengyou, Sheng Ji with three packs), `src/rules/combos.js`
+and the trick loop in `src/rules/shengji.js` carry over; change the deal, the declaring and the scoring.

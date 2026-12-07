@@ -40,7 +40,7 @@ input[type="range"] { width: 100%; accent-color: var(--maize); min-height: 32px;
 .corner-btn svg { width: 22px; height: 22px; }
 .hint-btn { right: calc(66px + var(--safe-r)); font-weight: 800; font-size: 20px; color: var(--maize); }
 .zoom-btn { top: calc(66px + var(--safe-t)); }
-#ui > .toast, .toast { position: absolute; left: 50%; top: calc(64px + var(--safe-t)); transform: translateX(-50%); background: rgba(8, 22, 12, .92); border: 1px solid rgba(255, 210, 63, .35); padding: 8px 14px; border-radius: 10px; z-index: 30; max-width: min(90vw, 520px); text-align: center; pointer-events: none; transition: opacity .3s; }
+#ui > .toast, .toast { position: absolute; left: 50%; top: var(--toast-top, calc(64px + var(--safe-t))); transform: translateX(-50%); width: max-content; background: rgba(8, 22, 12, .92); border: 1px solid rgba(255, 210, 63, .35); padding: 8px 14px; border-radius: 10px; z-index: 30; max-width: min(90vw, 520px); text-align: center; pointer-events: none; transition: opacity .3s; }
 .toast.gone { opacity: 0; }
 
 /* Plates: light, to read on the cream carpet. A strip in the seat's colour (the same as its floor cushion) runs along the top. */
@@ -139,7 +139,8 @@ input[type="range"] { width: 100%; accent-color: var(--maize); min-height: 32px;
   .zoom-btn, .sheet-btn { top: calc(10px + var(--safe-t)); }
   .zoom-btn { right: calc(66px + var(--safe-r)); }
   .sheet-btn { right: calc(122px + var(--safe-r)); }
-  .hint-btn { top: calc(66px + var(--safe-t)); right: calc(10px + var(--safe-r)); }
+  /* All four in one row, so the seats' plates down the sides keep clear of them */
+  .hint-btn { top: calc(10px + var(--safe-t)); right: calc(178px + var(--safe-r)); }
 }
 /* Phones upright: the buttons across the width above your hand */
 @media (orientation: portrait) and (max-width: 600px) {
@@ -152,4 +153,6 @@ input[type="range"] { width: 100%; accent-color: var(--maize); min-height: 32px;
   .zoom-btn { top: calc(60px + var(--safe-t)); right: calc(10px + var(--safe-r)); }
   .sheet-btn { top: calc(110px + var(--safe-t)); right: calc(10px + var(--safe-r)); }
   .hint-btn { top: calc(160px + var(--safe-t)); right: calc(10px + var(--safe-r)); }
+  /* Toasts too keep clear of the corner buttons' column */
+  #ui > .toast, .toast { left: calc(8px + var(--safe-l)); right: 62px; transform: none; width: fit-content; max-width: none; margin: 0 auto; }
 }

@@ -14,9 +14,10 @@ const BUTTON_COLUMN = 62;
 const v = new Vector3();
 
 export class Plates {
-  /** seating: a layout.js Seating; hand: the Hand, for the band your plate sits above */
-  constructor(root, stage, seating, { hand = null, inset = -0.06 } = {}) {
+  /** seating: a layout.js Seating; hand: the Hand, for the band your plate sits above; ui: the layer with the corner buttons and toasts */
+  constructor(root, stage, seating, { hand = null, inset = -0.06, ui = null } = {}) {
     this.root = root;
+    this.ui = ui ?? root;
     this.stage = stage;
     this.seating = seating;
     this.hand = hand;
@@ -25,6 +26,8 @@ export class Plates {
     this.info = [];
     this.hidden = new Set();
     this.band = { top: 0, bottom: 0 };
+    // Called after every place(), for a game's own labels that sit by the plates or under their band
+    this.onPlace = new Set();
     for (let s = 0; s < seating.n; s++) {
       const el = h('div', { class: 'plate', 'data-seat': s, hidden: true },
         h('div', { class: 'who' }, h('span', { class: 'name' }), h('span', { class: 'role' })),
@@ -99,6 +102,30 @@ export class Plates {
   }
 
   place() {
+    this.placePlates();
+    // Toasts go under the band of plates on an upright phone (a game may push them further down with its own rule)
+    if (this.band.bottom) this.ui.style.setProperty('--toast-top', `calc(${Math.round(this.band.bottom)}px + var(--safe-t))`);
+    else this.ui.style.removeProperty('--toast-top');
+    for (const f of this.onPlace) f(this);
+  }
+
+  /**
+   * Where the corner buttons are (pause, zoom, score sheet, hint), hidden ones included: a plate keeps clear of them all, so it
+   * needn't move when the hint button comes and goes. Read from their styles, since a hidden element has no box.
+   */
+  cornerRects() {
+    const W = this.stage.width;
+    const out = [];
+    for (const el of this.ui.querySelectorAll(':scope > .corner-btn')) {
+      const cs = getComputedStyle(el);
+      const top = parseFloat(cs.top), right = parseFloat(cs.right), w = parseFloat(cs.width), hgt = parseFloat(cs.height);
+      if (![top, right, w, hgt].every(Number.isFinite)) continue;
+      out.push({ left: W - right - w, right: W - right, top, bottom: top + hgt });
+    }
+    return out;
+  }
+
+  placePlates() {
     const stage = this.stage;
     const portrait = stage.height > stage.width * 1.05;
     const others = [];
@@ -122,14 +149,19 @@ export class Plates {
       const sorted = others.sort((a, b) => this.seating.place(a) - this.seating.place(b));
       const n = sorted.length;
       const left = 8, right = stage.width - BUTTON_COLUMN;
+      // Evenly spaced, then pushed apart where a wide plate ("Dial-Up · Starter") would touch its neighbour
+      const ws = sorted.map((s) => this.els[s].offsetWidth);
+      const xs = sorted.map((s, k) => Math.min(Math.max(left + ((right - left) * (k + 0.5)) / n, left + ws[k] / 2), right - ws[k] / 2));
+      const gap = 4;
+      for (let k = 1; k < n; k++) xs[k] = Math.max(xs[k], xs[k - 1] + (ws[k - 1] + ws[k]) / 2 + gap);
+      if (n) xs[n - 1] = Math.min(xs[n - 1], right - ws[n - 1] / 2);
+      for (let k = n - 2; k >= 0; k--) xs[k] = Math.min(xs[k], xs[k + 1] - (ws[k + 1] + ws[k]) / 2 - gap);
+      for (let k = 0; k < n; k++) xs[k] = Math.max(xs[k], left + ws[k] / 2);
       sorted.forEach((s, k) => {
         const el = this.els[s];
-        const w = el.offsetWidth;
-        let x = left + ((right - left) * (k + 0.5)) / n;
-        x = Math.min(Math.max(x, left + w / 2), right - w / 2);
         el.style.left = '0';
         el.style.top = '0';
-        el.style.transform = `translate(${Math.round(x - w / 2)}px, calc(${BAND_TOP}px + var(--safe-t)))`;
+        el.style.transform = `translate(${Math.round(xs[k] - ws[k] / 2)}px, calc(${BAND_TOP}px + var(--safe-t)))`;
       });
       const bottom = BAND_TOP + Math.max(0, ...sorted.map((s) => this.els[s].offsetHeight)) + 10;
       this.band = { top: 0, bottom };
@@ -141,6 +173,7 @@ export class Plates {
       return { x: (v.x * 0.5 + 0.5) * stage.width, y: (-v.y * 0.5 + 0.5) * stage.height };
     };
     const floor = (this.hand ? this.hand.bandTop() : stage.height);
+    const corners = this.cornerRects();
     for (const s of others) {
       const el = this.els[s];
       // Beside the seat's fan of cards rather than over it: above it, or below it when there's no room above (the far seat)
@@ -155,8 +188,14 @@ export class Plates {
       if (y < hgt / 2 + 8) y = bottom + hgt / 2 + 4;
       x = Math.min(Math.max(x, w / 2 + 8), stage.width - w / 2 - 8);
       y = Math.min(Math.max(y, hgt / 2 + 8), floor - hgt / 2 - 8);
-      // Clear of the corner buttons at top right
-      if (y < 64 && x > stage.width - 130) x = stage.width - 130 - w / 2;
+      // Clear of the corner buttons at top right: to their left, or below them when there's no room to the left
+      for (let pass = 0; pass < 3; pass++) {
+        const hit = corners.find((c) => x + w / 2 + 4 > c.left && x - w / 2 - 4 < c.right && y + hgt / 2 + 4 > c.top && y - hgt / 2 - 4 < c.bottom);
+        if (!hit) break;
+        const left = Math.min(...corners.filter((c) => c.top < y + hgt / 2 + 4 && c.bottom > y - hgt / 2 - 4).map((c) => c.left));
+        if (left - 6 - w >= 8) x = left - 6 - w / 2;
+        else y = Math.max(...corners.map((c) => c.bottom)) + hgt / 2 + 6;
+      }
       el.style.left = '0';
       el.style.top = '0';
       el.style.transform = `translate(${Math.round(x - w / 2)}px, ${Math.round(y - hgt / 2)}px)`;

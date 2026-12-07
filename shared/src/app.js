@@ -286,6 +286,8 @@ export class App {
     const row = (label, control, note = null) => h('div', { class: 'setting' }, h('label', {}, label), control, note ? h('p', { class: 'note span' }, note) : null);
     const hand = this.def.hand ?? {};
     const rules = (this.def.ruleSettings ?? []).map((r) => row(r.label, choice(r.key, r.options, null, 'rules'), r.note));
+    // The game's own settings (not rules: they apply at once, through the controller's onSetting(key, value))
+    const own = (this.def.settingsRows ?? []).map((r) => row(r.label, choice(r.key, r.options, (v) => this.game?.onSetting?.(r.key, v)), r.note));
     this.show('settings', h('div', { class: 'box wide' },
       this.header('Settings', `Graphics now: ${this.quality.level}${this.quality.choice === 'auto' ? ' (chosen for this device)' : ''}`),
       row('Graphics', levelRow), reloadNote,
@@ -299,6 +301,7 @@ export class App {
       hand.dim ? row('Dim cards I can’t play', choice('dimUnplayable', [[true, 'On'], [false, 'Off']], () => this.game?.refreshDim?.())) : null,
       row('Four-colour deck', choice('fourColor', [[false, 'Off'], [true, 'On']], (on) => this.table.atlas.setFourColor(on))),
       row('Sound', choice('sound', [[true, 'On'], [false, 'Off']], (on) => this.sound.setEnabled(on))),
+      ...own,
       rules.length ? h('h3', {}, 'House rules') : null,
       rules.length ? h('p', { class: 'note' }, 'Rule changes apply from the next match.') : null,
       ...rules,

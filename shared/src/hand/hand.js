@@ -79,10 +79,11 @@ export class Hand {
    */
   async add(cards, { stagger = 0.04, duration = 0.32, sort = true } = {}) {
     this.cards.push(...cards);
+    // Flying before the relayout, so the new cards aren't snapped to their slots first: they fly in from where they are
+    for (const c of cards) this.flying.add(c);
     if (sort) this.applySort();
     this.relayout();
     const flights = cards.map((c, k) => {
-      this.flying.add(c);
       const slot = this.slotOf(c);
       const pose = this.pose3d(slot, this.depthIndex(c));
       return this.deck.move(c, pose, { duration, delay: k * stagger, lift: 0.03, group: 'deal' }).then(() => {
@@ -141,9 +142,10 @@ export class Hand {
     const order = groups.flat().filter((c) => this.cards.includes(c));
     const rest = this.cards.filter((c) => !order.includes(c));
     this.cards = [...order, ...rest];
+    // By card, so playing cards out of the hand leaves the rest in their groups (cards added later form a group of their own)
     const index = new Map();
     groups.forEach((g, gi) => g.forEach((c) => index.set(c, gi)));
-    this.groups = this.cards.map((c) => index.get(c) ?? groups.length);
+    this.groups = { index, extra: groups.length };
     this.relayout();
   }
 
@@ -226,7 +228,7 @@ export class Hand {
     const px = (v) => parseFloat(cs.getPropertyValue(v)) || 0;
     this.result = layoutHand({
       count: this.cards.length, width: stage.width, height: stage.height, aspect: CARD_W / CARD_H, touch,
-      mode: this.mode, columns: this.columns, keys: this.cards.map((c) => this.columnKey(c)), groups: this.groups,
+      mode: this.mode, columns: this.columns, keys: this.cards.map((c) => this.columnKey(c)), groups: this.groups ? this.cards.map((c) => this.groups.index.get(c) ?? this.groups.extra) : null,
       safe: { l: px('--safe-l'), r: px('--safe-r'), b: px('--safe-b') }, reserve: Math.max(this.reserveCount, this.cards.length)
     });
     this.zone.style.top = `${Math.max(0, this.result.top)}px`;

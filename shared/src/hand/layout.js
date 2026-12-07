@@ -40,7 +40,7 @@ export function layoutHand(opts) {
   const gapsOf = (list) => (groups ? countGaps(groups, list) : 0);
 
   const tries = mode === 'auto' ? ['arc', 'rows2', 'rows3', ...(columns ? ['columns'] : [])]
-    : mode === 'rows' ? ['rows2', 'rows3'] : mode === 'columns' && columns ? ['columns'] : mode === 'columns' ? ['rows2', 'rows3'] : [mode];
+    : mode === 'rows' ? ['rows2', 'rows3'] : mode === 'columns' && columns ? ['columns', 'rows2', 'rows3'] : mode === 'columns' ? ['rows2', 'rows3'] : [mode];
   let chosen = null;
   for (const kind of tries) {
     for (let h = Math.floor(hMax); h >= MIN_CARD_H; h -= 2) {
@@ -49,7 +49,8 @@ export function layoutHand(opts) {
     }
     if (chosen) break;
   }
-  // Nothing fits: the last layout tried at the smallest readable size, with whatever strip that leaves
+  // Nothing fits: the last layout tried at the smallest readable size, with whatever strip that leaves (Columns that don't fit try the
+  // rows first, as a choice of Columns is a wish rather than a must)
   if (!chosen) chosen = { kind: tries[tries.length - 1], h: MIN_CARD_H };
   return place(chosen.kind, chosen.h);
 

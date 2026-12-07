@@ -68,7 +68,7 @@ export class Table {
     this.deckSpot = options.deckSpot ?? { x: 0, z: 0 };
     this.seating = new Seating(Math.max(1, options.seats ?? 4), { direction: options.direction ?? 'cw', ring: this.ring });
     this.hand = new Hand(stage, this.deck, options.uiRoot, { columns: options.columns, sortKeys: options.sortKeys, columnKey: options.columnKey });
-    this.plates = new Plates(options.labelsRoot, stage, this.seating, { hand: this.hand });
+    this.plates = new Plates(options.labelsRoot, stage, this.seating, { hand: this.hand, ui: options.uiRoot });
     // The camera frames the table above your hand: size the band for a typical hand from the start, and refit if it moves (a hand
     // that grows to a second row), gliding rather than jumping
     if (options.reserve) this.hand.reserveCount = options.reserve;
@@ -94,7 +94,7 @@ export class Table {
     this.seating.n = n;
     this.seating.direction = direction;
     this.plates.els.forEach((el) => el.remove());
-    this.plates = new Plates(this.options.labelsRoot, this.stage, this.seating, { hand: this.hand });
+    this.plates = new Plates(this.options.labelsRoot, this.stage, this.seating, { hand: this.hand, ui: this.options.uiRoot });
     if (this.pillows.places !== n) this.rebuildPillows(n);
     this.applyLayout();
   }
@@ -135,6 +135,13 @@ export class Table {
     this.applyLayout();
   }
 
+  /** Room (px) the camera leaves under the plates' band on an upright phone, for a game's own label there (a score badge); 0 for none */
+  setReserveTop(px) {
+    if ((this.reserveTop ?? 0) === px) return;
+    this.reserveTop = px;
+    this.applyLayout();
+  }
+
   /** A new ring for the seats and pillows (Solitaire hugs its cards); rebuilt only when it changes by more than `threshold` */
   setRing(ring, { threshold = 0.03 } = {}) {
     const was = this.ring;
@@ -153,7 +160,7 @@ export class Table {
     const yMin = Math.min(0.2, 1 - (2 * (top - 12)) / stage.height);
     const portrait = stage.height > stage.width * 1.05;
     // Upright phones: below the plates' band across the top
-    const yMax = portrait ? Math.min(0.8, 1 - (2 * (this.plates.band.bottom + 10)) / stage.height) : 0.86;
+    const yMax = portrait ? Math.min(0.8, 1 - (2 * (this.plates.band.bottom + 10 + (this.reserveTop ?? 0))) / stage.height) : 0.86;
     return { xMax: portrait ? 0.94 : 0.9, yMin, yMax };
   }
 

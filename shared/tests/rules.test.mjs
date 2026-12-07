@@ -170,3 +170,27 @@ test('tricks: a claim takes the tricks claimed and gives the rest to the other s
   assert.equal(r.state.won[1], 0);
   assert.ok(r.events.some((e) => e.type === 'over'));
 });
+
+test('tricks: valid() checks a play directly and replace() plays part of it', () => {
+  // A toy game: any cards of one suit; a multi-card lead (a "throw") plays only its lowest card
+  const sameSuit = (cards) => cards.every((c) => suitOf(c) === suitOf(cards[0]));
+  const rules = trickTaking({
+    plays: (s, seat) => s.hands[seat].map((c) => [c]),
+    valid: (s, move) => (sameSuit(move.cards) ? null : 'One suit at a time.'),
+    replace: (s, move, events) => {
+      if (move.cards.length < 2) return null;
+      const low = move.cards.reduce((a, b) => (rankOf(a) < rankOf(b) ? a : b));
+      events.push({ type: 'withdrawn', seat: move.seat, cards: move.cards.filter((c) => c !== low) });
+      return [low];
+    },
+    winner: (trick) => trickWinner(trick, { suit: suitOf, rank: rankOf })
+  });
+  const s0 = rules.start({ hands: [parseCards('Ah Kh 2h'), parseCards('3h 4s')] }, 0);
+  assert.match(rules.apply(s0, { type: 'play', seat: 0, cards: parseCards('Ah 4s') }).error ?? '', /in your hand|One suit/);
+  const r = rules.apply(s0, { type: 'play', seat: 0, cards: parseCards('Ah Kh 2h') });
+  assert.ok(r.state);
+  assert.deepEqual(r.state.trick[0].cards, [parseCard('2h')]);
+  assert.deepEqual(r.state.hands[0].slice().sort(), parseCards('Ah Kh').sort());
+  assert.equal(r.events[0].type, 'withdrawn');
+  assert.deepEqual(r.events.find((e) => e.type === 'play').cards, [parseCard('2h')]);
+});

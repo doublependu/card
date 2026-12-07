@@ -63,7 +63,9 @@ score(state) → per seat
   `notAPlay`, `doesNotBeat`. State: `turn, top, passes, passed, out, last, leads, over`. Events: `play`, `pass`, `round { winner,
   leader }`, `out`, `over`. Also `findPlay(moves, cards)`.
 - `tricks.js`: `trickTaking(spec)` runs tricks for Bridge and Shengji: `plays(state, seat)`, `winner(trick, state)`, and optionally
-  `trickSize`, `nextTo`, `handOver`, `onTrick`, `whyNot`. State: `turn, leader, trick, tricks, won, over`. Events: `play { lead }`,
+  `trickSize`, `nextTo`, `handOver`, `onTrick`, `whyNot`, `valid(state, move) → null | reason` (checks a play directly, instead of
+  looking it up in `plays`, for games with too many legal plays to list: Shengji's follows and throws) and `replace(state, move, events)
+  → cards` (the cards actually played, say a failed throw's smallest part; the rest stay in the hand). State: `turn, leader, trick, tricks, won, over`. Events: `play { lead }`,
   `trick { winner, plays, number }`, `over`. `claim(state, { seat, tricks, side })` ends the play early (a claim or concession: the
   trick in progress goes back, the claimer's side takes `tricks`, the other side the rest; the game checks the claim first). Helpers `followSuit(state, seat, suitOf)`, `trickWinner(trick, { suit, rank, trump })`.
 - `match.js`: `newMatch({ players, target, dealer, teams, names, lowWins })`, `addHand(m, { scores, note, extra, nextDealer })`,
@@ -77,6 +79,8 @@ export const game = {
   table: { count, seats, direction: 'cw' | 'ccw', palette: 'poker' | 'brocade' | 'club' | 'knit', deckSpot, sortKeys, columns, columnKey, closed },
   hand: { dim },                                       // dim unplayable cards (a setting)
   settings: {}, ruleDefaults: {}, ruleSettings: [{ key, label, options: [[value, label]], note }],
+  settingsRows: [{ key, label, options: [[value, label]], note }],  // the game's own (not rules) rows in Settings: they apply at once,
+                                                       // saved at the top level of the settings, and passed to controller.onSetting(key, value)
   stats: {}, statsRows: (stats) => [[label, value]],
   menu: (app) => [{ id, title, sub, right, onClick }], // the first is the primary button; Learn, Settings, Rules, Stats follow
   lessons: () => import('./lessons.js'),
@@ -130,6 +134,8 @@ Lesson hooks a game's controller should offer (Crazy Eights' `play.js` shows the
 ## The table — `table/table.js`
 
 `new Table(stage, quality, options)` holds `atlas`, `deck` (the DeckView), `carpet`, `pillows`, `hand`, `plates`, `seating`.
+`deck.move(i, pose, opts)` flies card `i`; a later `move` or a `deck.set(i, { pos })` stops a flight in progress (the last word wins:
+re-placing cards when the screen turns lands them in their new places), and `deck.stop(i)` stops it where it is.
 
 - Seats: `setSeats(n, { direction })`; `seating.place(seat)`, `seating.spot(seat, inset, side)`; seat 0 is you.
 - Poses (`{ pos, quat, scale, bend, peel }`): `stackPose(n, { spot, up, yaw })`, `fanPose(seat, k, count)`, `playSpot(seat)`,
@@ -141,6 +147,7 @@ Lesson hooks a game's controller should offer (Crazy Eights' `play.js` shows the
 - Layout: `applyLayout()` frames the camera on the table, the seats and the play area, leaving room for your hand and (on an upright
   phone) the plates' band; `band()`, `fitPoints()`, `defaultFitPoints()`. Options `fitPoints(table)`, `reserve` (a typical hand size,
   so the camera leaves room for it from the start) and `band(stage)` (a game's own band, for a table with no hand); `setBand(fn)`,
+  `setReserveTop(px)` (room under the plates' band on an upright phone, for a game's label there: Guandan's score badge),
   `setRing(ring, { threshold })`, `setSeats(n)` (the pillows follow). On an upright phone `playSpot()` moves in towards the middle:
   cards already played at a seat don't move by themselves, so re-place them on `stage.onResize` (Big Two's controller does).
 
@@ -150,11 +157,13 @@ Lesson hooks a game's controller should offer (Crazy Eights' `play.js` shows the
 ## Your hand — `hand/`
 
 `layout.js`: `layoutHand({ count, width, height, aspect, touch, mode, columns, keys }) → { mode, rows, cardH, cardW, strip, minStrip,
-cards: [{ x, y, rot, depth }], top }`. Modes: `arc` (one row), `rows2`, `rows3`, `columns` (by rank key). The corner index is at least
+cards: [{ x, y, rot, depth }], top }`. Modes: `arc` (one row), `rows2`, `rows3`, `columns` (by rank key). Columns that don't fit
+fall back to rows. The corner index is at least
 12 CSS px and each card shows a strip at least 28 px wide on touch (18 with a mouse); rows are added before either gives.
 
 `hand.js`: `new Hand(stage, deck, root, { columns, sortKeys, columnKey })`. `set(cards)`, `add(cards, { stagger, duration, sort })`,
-`remove(cards)`, `clear()`, `setSort('rank' | 'suit' | 'none' | key)`, `setMode(mode)`, `setGroups(groups)`, `select(cards)`,
+`remove(cards)`, `clear()`, `setSort('rank' | 'suit' | 'none' | key)`, `setMode(mode)`, `setGroups(groups)` (kept by card, so a play
+leaves the rest in their groups), `select(cards)`,
 `toggle(card)`, `clearSelection()`, `selectedCards()`, `setDim(cards)`, `setGlow(cards)`, `setEnabled(on)`, `setVisible(on)`,
 `bandTop()`, `rects()`, `tapPoint(c)`. Input: tap to select (or `tapToPlay` with `onTap(card)`), swipe across to select a run, double
 tap, drag to reorder when the sort is 'none', ← → Space Enter. Callbacks `onSelect(cards)`, `onDoubleTap(card)`, `onEnter()`.
@@ -162,10 +171,14 @@ tap, drag to reorder when the sort is 'none', ← → Space Enter. Callbacks `on
 ## The interface — `ui/`
 
 - `actions.js`: `app.actions.ask([{ id, label, sub, kind: 'primary' | 'pass' | 'ghost' | 'suit', disabled, key, onClick }], { info })
-  → Promise<id | null>`, `update(id, patch)`, `setInfo(text)`, `cancel()`, `hide()`. Buttons carry `data-act="<id>"`.
+  → Promise<id | null>`, `update(id, patch)`, `setInfo(text)`, `cancel()`, `hide()`. Buttons carry `data-act="<id>"`. The bar sits
+  above your hand, above `avoidBelow()` (the shell's: your plate on an upright phone) and above every function in the set `avoid`
+  (screen y or Infinity): a game adds its own (Shengji's HUD) and deletes it on leaving.
 - `plates.js`: `table.plates.set(seat, { name, color, count, warnAt, role, tag, note, thinking, acting, out, winner })`, `clearNotes()`,
   `setActing(seat)`, `hideAll()`. A count at or under `warnAt` gives the plate the class `warn` (an amber pulse). `set(seat, null)`
-  hides a plate, and it stays hidden through partial updates (thinking, notes) until a `set` with a `name`.
+  hides a plate, and it stays hidden through partial updates (thinking, notes) until a `set` with a `name`. Plates keep clear of the
+  corner buttons (hidden ones too). `plates.onPlace` is a set of functions called after each placing (a game's label under the band);
+  `plates.band.bottom` is the band's foot on an upright phone (0 otherwise), and toasts sit there (`--toast-top` on `#ui`).
 - `result.js`: `showResult(app, { title, sub, rows, why, next, sheet, extra }) → Promise<'next' | 'hidden'>`, `sheetBox({ columns, rows,
   totals, note })`.
 - `dom.js`: `h(tag, attrs, ...children)`, `toast(text, seconds)`, `announce(text)` (screen readers), `suitHtml`, `GAME`, `SINGLE`,
@@ -198,8 +211,8 @@ primary]] })`, `lesson.ask(text, options)`, `lesson.quiz(text, options, right, e
 `lesson.coach`, `lesson.app`, `lesson.game` (set it to the controller the lesson runs). `openLessons(app, LESSONS | { groups: [{ title,
 list }] })`. The lesson ends when `run` returns; throw `Stopped` to leave.
 
-`coach.js`: Pip's bubble, which keeps clear of your hand, the plates and `app.avoidRects()`, collapses to a small button, and shows
-hints (`showHint(on)`).
+`coach.js`: Pip's bubble, which keeps clear of your hand, the plates, the action bar and `app.avoidRects()`, collapses to a small
+button (placed clear of the same), and shows hints (`showHint(on)`).
 
 ## The build — `vite.js`
 

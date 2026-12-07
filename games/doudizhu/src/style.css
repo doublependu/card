@@ -1,0 +1,50 @@
+/* Dou Dizhu: the landlord's hat on its plate, and the strip at the top (the stake, the landlord's cards, the card counter) */
+
+/* The landlord's hat: a gold cap with a red band, sitting on the plate's top edge */
+.plate.landlord { border-top-color: #c9302c; }
+.plate.landlord::before {
+  content: ''; position: absolute; left: 50%; top: -17px; width: 34px; height: 20px; transform: translateX(-50%); pointer-events: none;
+  background: no-repeat center / contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 20'%3E%3Cellipse cx='17' cy='16.5' rx='16' ry='3.2' fill='%23a8741a'/%3E%3Cpath d='M6 16 C6 5 11 1.5 17 1.5 S28 5 28 16 Z' fill='%23e3b23c' stroke='%237a5310' stroke-width='1'/%3E%3Crect x='6.3' y='11.2' width='21.4' height='3.4' fill='%23c9302c'/%3E%3Ccircle cx='17' cy='2.4' r='2' fill='%23c9302c'/%3E%3C/svg%3E");
+  filter: drop-shadow(0 1px 1px rgba(60, 40, 15, .35));
+}
+.plate.landlord .role { color: #b0261f; }
+
+.ddz-hud {
+  position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 4; display: flex; align-items: center; gap: 8px;
+  max-width: calc(100% - 140px); padding: 3px 4px 3px 10px; border-radius: 12px; background: rgba(255, 252, 244, .92); color: #2a2318;
+  box-shadow: 0 2px 8px rgba(60, 40, 15, .25); font-size: 13px; line-height: 1.2; white-space: nowrap; pointer-events: none;
+}
+.ddz-hud[hidden] { display: none; }
+.ddz-hud .stake b { color: #8a1f17; }
+.ddz-hud .stake small { color: #6d604c; font-weight: 600; }
+.ddz-hud .kitty { display: inline-flex; align-items: center; gap: 3px; }
+.ddz-hud .kitty small { color: #6d604c; font-weight: 600; margin-right: 2px; }
+.card-chip { display: inline-block; min-width: 22px; padding: 1px 4px; border-radius: 5px; background: #fff; border: 1px solid rgba(60, 45, 25, .3); font-weight: 800; text-align: center; color: #151515; }
+.card-chip.red { color: #c8202f; }
+.card-chip.joker { font-size: 11px; }
+.ddz-hud .counter {
+  pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 2px 8px; border-radius: 9px; cursor: pointer;
+  border: 1px solid rgba(60, 45, 25, .2); background: #f3ead6; color: #2a2318;
+}
+.ddz-hud .counter.closed { color: #6d604c; font-weight: 700; }
+.ddz-hud .count-item { display: inline-flex; flex-direction: column; align-items: center; line-height: 1.05; min-width: 18px; }
+.ddz-hud .count-item small { font-size: 10px; color: #6d604c; font-weight: 700; }
+.ddz-hud .count-item b { font-size: 14px; }
+.ddz-hud .count-item.red small { color: #c8202f; }
+.ddz-hud .count-item.none b { color: #a99c86; }
+
+/* Toasts (a bomb, the landlord's cards) just under the strip */
+#ui > .toast, .toast { top: max(calc(64px + var(--safe-t)), calc(var(--ddz-hud-bottom, 0px) + 8px)); }
+
+/* Phones upright: under the seats' band, clear of the corner buttons' column; no label before the landlord's cards */
+@media (orientation: portrait) and (max-width: 600px) {
+  .ddz-hud { left: calc(8px + var(--safe-l)); right: 62px; width: fit-content; margin: 0 auto; transform: none; max-width: none; gap: 6px; padding-left: 8px; font-size: 12px; }
+  .ddz-hud .kitty small { display: none; }
+  .card-chip { min-width: 18px; padding: 0 3px; }
+  .ddz-hud .counter { gap: 4px; padding: 2px 6px; min-height: 32px; }
+}
+/* Phones on their side: smaller, between the version tag and the row of corner buttons */
+@media (max-height: 480px) and (orientation: landscape) {
+  .ddz-hud { top: calc(8px + var(--safe-t)); left: calc(64px + var(--safe-l)); right: calc(232px + var(--safe-r)); width: fit-content; margin: 0 auto; transform: none; max-width: none; font-size: 12px; }
+  .ddz-hud .kitty small { display: none; }
+}

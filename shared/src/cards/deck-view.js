@@ -67,6 +67,9 @@ export class DeckView {
     this.stage = stage;
     this.atlas = atlas;
     this.count = count;
+    // Each card's flight in progress (a token per move): a newer move or a set() with a position replaces it
+    this.moving = [];
+    this.inMove = false;
     // Bumped on every commit that changed something, so others (the blob shadows) can tell when cards moved
     this.version = 0;
     // Without it the shader leaves cards flat, whatever their bend
@@ -113,6 +116,8 @@ export class DeckView {
   /** Changes card i's pose: any of pos, quat, bend, axis, peel, scale, visible, layer, back, mark, glow, edge, dim */
   set(i, patch) {
     const p = this.poses[i];
+    // A new position from outside stops a flight in progress: the last word wins (a card in flight when the screen turns)
+    if (patch.pos && !this.inMove && this.moving[i]) this.moving[i] = null;
     if (patch.pos) p.pos.copy(patch.pos);
     if (patch.quat) p.quat.copy(patch.quat);
     if (patch.back !== undefined && patch.back !== p.back) {
@@ -199,7 +204,11 @@ export class DeckView {
     if (to.peel !== undefined) p.peel = to.peel;
     const lowTo = toPos.y - this.drop(toQuat, toScale, toBend, p.axis, p.peel);
     const pos = new Vector3(), quat = new Quaternion(), turn = new Quaternion();
+    const token = {};
+    this.moving[i] = token;
     return tween(duration, (k, t) => {
+      if (this.moving[i] !== token) return;
+      if (k >= 1) this.moving[i] = null;
       pos.lerpVectors(fromPos, toPos, k);
       pos.y += Math.sin(Math.PI * t) * lift;
       quat.slerpQuaternions(fromQuat, toQuat, k);
@@ -209,8 +218,15 @@ export class DeckView {
       const scale = fromScale + (toScale - fromScale) * k;
       const under = lowFrom + (lowTo - lowFrom) * k - (pos.y - this.drop(quat, scale, bend, p.axis, p.peel));
       if (under > 0) pos.y += under;
+      this.inMove = true;
       this.set(i, { pos, quat, bend, scale: to.scale !== undefined ? scale : undefined, edge: edgeGlow ? Math.sin(Math.PI * t) * edgeGlow : p.edge });
+      this.inMove = false;
     }, { delay, easing, group });
+  }
+
+  /** Stops card i's flight where it is */
+  stop(i) {
+    this.moving[i] = null;
   }
 
   /** Every instance not in use, out of sight */

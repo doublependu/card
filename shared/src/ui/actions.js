@@ -13,6 +13,9 @@ export class ActionBar {
     this.hand = hand;
     this.stage = stage;
     this.buttons = new Map();
+    // What the bar keeps above, besides your hand: functions returning a screen y (or Infinity). The shell's own rule is avoidBelow
+    // (above your plate on an upright phone); a game adds its own here and deletes it on leaving.
+    this.avoid = new Set();
     this.resolve = null;
     this.mode = null;
     window.addEventListener('keydown', (e) => this.key(e));
@@ -100,7 +103,8 @@ export class ActionBar {
   /** Sits just above the hand's band */
   place() {
     if (this.el.hidden || !this.stage) return;
-    const top = Math.min(this.hand ? this.hand.bandTop() : this.stage.height - 20, this.avoidBelow?.() ?? Infinity);
+    let top = Math.min(this.hand ? this.hand.bandTop() : this.stage.height - 20, this.avoidBelow?.() ?? Infinity);
+    for (const f of this.avoid) top = Math.min(top, f() ?? Infinity);
     this.el.style.bottom = `${Math.max(8, this.stage.height - top + 4)}px`;
   }
 }

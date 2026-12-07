@@ -1,0 +1,41 @@
+/* Guandan: the score badge (both teams' levels and the level being played), the level shown large as a hand starts, the tribute panel */
+.gd-badge { position: absolute; z-index: 4; display: flex; align-items: stretch; gap: 2px; padding: 3px; border-radius: 12px; background: rgba(8, 22, 12, .82); border: 1px solid rgba(255, 210, 63, .3); box-shadow: 0 3px 10px rgba(30, 20, 5, .35); pointer-events: none; white-space: nowrap; }
+.gd-badge > span { display: grid; justify-items: center; align-content: center; min-width: 40px; padding: 1px 8px; border-radius: 9px; line-height: 1.05; }
+.gd-badge small { font-size: 10px; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; }
+.gd-badge b { font-size: 17px; color: var(--ink); }
+.gd-badge .now { background: rgba(255, 210, 63, .14); }
+.gd-badge .now b { color: var(--maize); }
+.gd-badge .decl { box-shadow: inset 0 0 0 2px rgba(255, 210, 63, .75); }
+.gd-badge .team small + small { text-transform: none; letter-spacing: 0; color: #f0a400; }
+
+.gd-banner { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); z-index: 6; display: grid; justify-items: center; gap: 2px; padding: 14px 26px; border-radius: 18px; background: rgba(8, 22, 12, .88); border: 1px solid rgba(255, 210, 63, .45); box-shadow: 0 14px 40px rgba(0, 0, 0, .45); pointer-events: none; text-align: center; animation: gd-in .3s ease-out; transition: opacity .4s; }
+.gd-banner b { font-size: 44px; line-height: 1.05; color: var(--maize); letter-spacing: .02em; }
+.gd-banner span { font-size: 15px; color: var(--ink); }
+.gd-banner .wild { color: #ffd23f; font-weight: 700; }
+.gd-banner.fade { opacity: 0; }
+@keyframes gd-in { from { opacity: 0; transform: translate(-50%, -50%) scale(.9); } }
+
+.gd-tribute { position: absolute; left: calc(10px + var(--safe-l)); top: 80px; z-index: 4; width: min(270px, calc(100% - 80px)); padding: 8px 12px; border-radius: 12px; background: rgba(8, 22, 12, .9); border: 1px solid rgba(255, 210, 63, .3); box-shadow: 0 6px 18px rgba(0, 0, 0, .4); pointer-events: none; font-size: 13px; }
+.gd-tribute h3 { margin: 0 0 3px; font-size: 14px; color: var(--maize); }
+.gd-tribute p { margin: 2px 0; color: var(--ink); }
+.gd-tribute .ex { font-weight: 700; }
+.gd-tribute .lead { color: var(--green); font-weight: 700; }
+
+/* On an upright phone the controller sets --gd-toast-top under the score badge */
+#ui > .toast.toast { top: var(--gd-toast-top, calc(64px + var(--safe-t))); }
+
+@media (orientation: portrait) and (max-width: 600px) {
+  .gd-tribute { left: 50%; transform: translateX(-50%); width: min(300px, calc(100% - 70px)); font-size: 12px; padding: 6px 10px; }
+  .gd-tribute > p:first-of-type { display: none; }
+  .gd-banner b { font-size: 36px; }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  /* One line (Us 2 · Level 2 · Them 2), so the badge stays above the left seat's plate on a small phone */
+  .gd-badge { padding: 2px; border-radius: 10px; }
+  .gd-badge > span { display: flex; align-items: baseline; gap: 5px; min-width: 0; padding: 1px 7px; border-radius: 8px; }
+  .gd-badge b { font-size: 15px; }
+  .gd-tribute { width: 230px; font-size: 12px; }
+  .gd-tribute > p:first-of-type { display: none; }
+  .gd-banner b { font-size: 34px; }
+}
+@media (prefers-reduced-motion: reduce) { .gd-banner { animation: none; } }

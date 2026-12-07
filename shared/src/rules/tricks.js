@@ -9,6 +9,10 @@
 //   nextTo(state, seat) → who plays after seat (default: seat + 1)
 //   handOver(state) → boolean             (default: when the hands are empty)
 //   onTrick(state, trick, winner, events) for scoring as tricks fall (Shengji's points)
+//   valid(state, move) → null or a reason: checks a play directly, for games whose legal plays are too many to list (Shengji's follows
+//                                         and throws); plays() then lists only some (the robots' and the hint's), and check() uses valid
+//   replace(state, move, events) → cards  after the check, the cards actually played (a failed throw's smallest part); the rest stay
+//                                         in the hand. Push any events of its own (the failed throw) onto events.
 // Events: play { seat, cards, lead }, trick { winner, plays, number }, over; claim(state, { seat, tricks, side }) ends the play early.
 //
 // The play state, on the game's own state object:
@@ -37,6 +41,7 @@ export function trickTaking(spec) {
     if (move.seat !== state.turn) return 'It isn’t your turn.';
     if (move.type !== 'play' || !move.cards?.length) return 'Play a card.';
     if (!holds(state.hands[move.seat], move.cards)) return 'That isn’t in your hand.';
+    if (spec.valid) return spec.valid(state, move);
     const ok = plays(state, move.seat).some((cards) => sameCards(cards, move.cards));
     if (!ok) return spec.whyNot?.(state, move) ?? 'You must follow suit.';
     return null;
@@ -47,9 +52,10 @@ export function trickTaking(spec) {
     if (error) return { error };
     const state = structuredClone(state0);
     const events = [];
-    state.hands[move.seat] = without(state.hands[move.seat], move.cards);
-    state.trick.push({ seat: move.seat, cards: move.cards.slice() });
-    events.push({ type: 'play', seat: move.seat, cards: move.cards.slice(), lead: state.trick.length === 1 });
+    const cards = (spec.replace?.(state, move, events) ?? move.cards).slice();
+    state.hands[move.seat] = without(state.hands[move.seat], cards);
+    state.trick.push({ seat: move.seat, cards });
+    events.push({ type: 'play', seat: move.seat, cards: cards.slice(), lead: state.trick.length === 1 });
     if (state.trick.length < trickSize(state)) {
       state.turn = nextTo(state, move.seat);
       return { state, events };

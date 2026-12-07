@@ -18,7 +18,7 @@ export class Coach {
     this.pending = null;
     this.always = false; // lessons: the hint button stays whatever the setting
     this.override = null; // a lesson's own hint
-    app.stage.onResize.add(() => this.place());
+    app.stage.onResize.add(() => { this.place(); if (!this.mini.hidden) this.placeMini(); });
   }
 
   /** Pip says something. buttons: [[label, primary]]; resolves with the index pressed (-1 if replaced). */
@@ -78,6 +78,7 @@ export class Coach {
     this.collapsed = true;
     this.el.hidden = true;
     this.mini.hidden = false;
+    this.placeMini();
   }
 
   expand() {
@@ -109,6 +110,40 @@ export class Coach {
    * Finds the spot that covers the least of what matters. Candidates: the screen's corners and sides above your hand, and the top band
    * under the plates on an upright phone. If even the best covers more than a little, the bubble becomes the small Pip button.
    */
+  /** What Pip keeps clear of: your hand, the plates, the action bar (the buttons it may be asking you to press) and the game's rects */
+  avoidList(handTop) {
+    const app = this.app;
+    const W = app.stage.width, H = app.stage.height;
+    const actions = app.actions?.el;
+    const bar = actions && !actions.hidden ? actions.getBoundingClientRect() : null;
+    return [
+      { left: 0, top: handTop, right: W, bottom: H, weight: 3 },
+      ...(app.table?.plates.rects() ?? []).map((r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, weight: 1 })),
+      ...(bar && bar.width ? [{ left: bar.left, top: bar.top, right: bar.right, bottom: bar.bottom, weight: 3 }] : []),
+      ...(app.avoidRects?.() ?? []).map((r) => ({ ...r, weight: r.weight ?? 2 }))
+    ];
+  }
+
+  /** The small Pip button: top left unless something of the game's is there (a badge), then the next free spot */
+  placeMini() {
+    const app = this.app;
+    const W = app.stage.width, H = app.stage.height;
+    const handTop = app.table?.hand.bandTop() ?? H;
+    const avoid = this.avoidList(handTop);
+    const plateBand = app.table?.plates.band?.bottom ?? 0;
+    const w = this.mini.offsetWidth || 80, hgt = this.mini.offsetHeight || 40;
+    const spots = [[10, 40], [10, Math.max(40, plateBand + 8)], [10, 96], [10, handTop - hgt - 60], [(W - w) / 2, Math.max(40, plateBand + 8)]];
+    let best = null;
+    for (const [x, y] of spots) {
+      const r = { left: x, top: y, right: x + w, bottom: y + hgt };
+      let cost = 0;
+      for (const a of avoid) cost += overlap(r, a) * a.weight;
+      if (!best || cost < best.cost - 1) best = { x, y, cost };
+    }
+    this.mini.style.left = `calc(${Math.round(best.x)}px + var(--safe-l))`;
+    this.mini.style.top = `calc(${Math.round(best.y)}px + var(--safe-t))`;
+  }
+
   place(force = false) {
     if (this.el.hidden && !force) return;
     const app = this.app;
@@ -122,11 +157,7 @@ export class Coach {
     el.style.transform = 'translate(-9999px, 0)';
     const height = el.offsetHeight || 140;
     const handTop = app.table?.hand.bandTop() ?? H;
-    const avoid = [
-      { left: 0, top: handTop, right: W, bottom: H, weight: 3 },
-      ...(app.table?.plates.rects() ?? []).map((r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, weight: 1 })),
-      ...(app.avoidRects?.() ?? []).map((r) => ({ ...r, weight: r.weight ?? 2 }))
-    ];
+    const avoid = this.avoidList(handTop);
     const plateBand = app.table?.plates.band?.bottom ?? 0;
     const m = 8;
     const candidates = [];

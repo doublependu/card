@@ -87,11 +87,11 @@ Nothing is implemented yet. This file is the only change to the repo.
 |---|---|---|
 | Big Two, a free-for-all shedding game | 4 players, each for themselves (3 as an option). Pagat's main rules | 4 |
 | Crazy Eights | 2-5 players. Classic rules, with "party" action cards as an option | 3 |
-| Solitaire | Klondike, draw 1 or draw 3, with winnable deals by default (Decision 6) | 7 |
-| Doudizhu (Fight the Landlord) | 3 players, 54 cards, bids of 1-3, bombs and the rocket double the score | 5 |
-| Guandan (Throwing Eggs) | 4 players in two teams, two decks, levels 2 to A, the wild heart, tribute | 6 |
+| Solitaire | Klondike, draw 1 or draw 3, with winnable deals by default (Decision 6) | 5 |
+| Doudizhu (Fight the Landlord) | 3 players, 54 cards, bids of 1-3, bombs and the rocket double the score | 7 |
+| Guandan (Throwing Eggs) | 4 players in two teams, two decks, levels 2 to A, the wild heart, tribute | 8 |
 | Shengji (Tractor) | 4 players in two teams, two decks, trump declared during the deal, the kitty, levels | 9 |
-| Contract Bridge, with MiniBridge for learning and fun | Bridge with Chicago scoring and robots bidding a compact Standard American. MiniBridge is its own mode and the first lesson track | 8 |
+| Contract Bridge, with MiniBridge for learning and fun | Bridge with Chicago scoring and robots bidding a compact Standard American. MiniBridge is its own mode and the first lesson track | 6 |
 | Each game in its own folder, with its own Cloudflare Worker name | `games/<id>/`, each with its own `wrangler.jsonc` naming its Worker (Decision 2) | 1 |
 | `npm run deploy` in a game's folder, and all games together | The same script in each folder; `npm run deploy` at the root builds and checks every game, then deploys each in turn | 1 |
 | The reference: carpet, pillows, cards, shuffle, etc. | Poker's carpet, pillows, cards, shuffle shows, quality levels, shell and checks are ported into `shared/` and grown for jokers, two decks and big hands | 1, 2 |
@@ -152,13 +152,21 @@ Tell me if you want any of these changed. Decisions 1, 2, 4 and 5 are the ones I
    | Solitaire | Klondike, draw 1, unlimited passes, Windows-style standard scoring, timer and moves | Draw 3. Passes 1, 3 or unlimited. Random deals that may not be winnable |
 
    **The rules are kept as data and small functions per game**, so a house rule is a setting and a test, not a fork.
-5. **The build order, and stopping anywhere.**
-   - Each part leaves a deployable state, and each game part finishes one game completely: rules, robots, lessons, checks.
-   - The order: the shared base and Crazy Eights (the smallest game, which proves the shared pieces end to end), Big Two, Dou Dizhu,
-     Guandan, Solitaire, Bridge with MiniBridge, then Shengji.
-   - **Why that order.** The three climbing games share a combination engine and get harder in turn. Bridge builds the trick engine
-     that Shengji then extends with pairs, tractors and throws.
-   - **If the session runs long**, I stop after a finished game, and `ai/next_0.md` lists what's left. A game is never left half-built.
+5. **The build order: a base first, then the games in parallel.**
+   - **The base** is Parts 1-3, built in one session in this checkout:
+     - the workspace and everything in `shared/`;
+     - Crazy Eights, the smallest game, which proves the shared pieces work from deal to score.
+   - **Then the games come in two waves**, one session per game, each in its own git worktree and branch:
+     - wave 1 is Big Two, Solitaire and Bridge;
+     - wave 2 is Dou Dizhu, Guandan and Shengji.
+
+     A merge session in this checkout merges each wave. "Working in parallel" below has the details.
+   - **Why two waves.** Wave 1 has one game from each family (the climbing engine, the trick engine, and Solitaire on its own), and
+     each hardens the shared code it needs. Wave 2's games then extend the hardened engines: jokers, wild cards and bombs for the
+     climbing engine; pairs, tractors and throws for the trick engine.
+   - **An unfinished game is never merged.** A session that can't finish its game commits what it has to its branch and says what's
+     left. That branch waits for a later session.
+   - **One session at a time also works**, in the same order with no worktrees, if you'd rather not run sessions side by side.
 6. **"Solitaire" means Klondike**, the game most people mean.
    - **Winnable deals** come from a baked list of seeds, each one checked by a solver at build time. That's about 2,000 per draw mode,
      roughly 8 KB.
@@ -211,15 +219,16 @@ Tell me if you want any of these changed. Decisions 1, 2, 4 and 5 are the ones I
   - `npm run deploy` runs `predeploy`, then `build`, then `wrangler deploy`, using that folder's `wrangler.jsonc`.
   - npm puts the root's `node_modules/.bin` on the path in a workspace folder, so `wrangler` and `vite` resolve without a per-game
     install.
-- **`shared/vite.js` exports `makeConfig({ id, title, accent })`.** Each game's `vite.config.js` is a call to it. It carries poker's
+- **`shared/vite.js` exports `makeConfig({ id, title, accent, port })`.** Each game's `vite.config.js` is a call to it. It carries poker's
   pieces:
   - the version tag, put into the HTML so it paints with the loading screen;
   - `--mode single` with the single-file plugin, copied to `dist/<id>.html`;
   - one script before play and lazy chunks after (the lessons, the robot worker, Bridge's bidding tables and solver).
 
-  It adds two of its own:
+  It adds three of its own:
   - **The loading screen** comes from one shared template, filled with the game's title, so seven copies of the markup can't drift.
   - **`dist/_headers`** is written for the game, with its single file's name in it.
+  - **A dev server port per game**, so dev servers in sessions running side by side don't collide.
 - **`wrangler.jsonc` per game** has `name`, `compatibility_date`, `"preview_urls": false`, and
   `"assets": { "directory": "./dist", "not_found_handling": "none" }`.
 - **`npm run deploy` at the root** runs `shared/tools/deploy-all.mjs`:
@@ -228,8 +237,12 @@ Tell me if you want any of these changed. Decisions 1, 2, 4 and 5 are the ones I
      because of a broken build.
   3. **Then it deploys each game in turn** and prints each URL. A failed upload doesn't stop the rest. The summary names it, the exit
      code is 1, and `npm run deploy` in that game's folder retries just that one.
+  - **It deploys only game folders that have a `wrangler.jsonc`.** A stub folder (Part 1) has none, so it's skipped until its game is
+     built.
 - **The version** is the same `v.abcd` for every game, from the monorepo's commit.
 - **`.gitignore`** adds `recordings/`, `.wrangler/` and `dist-single/`.
+- **Recordings always go to this checkout's `recordings/<id>/`**, even from a worktree. The harness finds this checkout with
+  `git rev-parse --git-common-dir`, so the recordings survive `git worktree remove`.
 
 ### The shell (Part 1)
 
@@ -387,6 +400,10 @@ This is the largest new piece. A hand runs from 5 cards in Crazy Eights to 33 fo
 - **They decide from `view(state, seat)` only**, in a Web Worker loaded after the menu shows, so a robot can't cheat by accident.
 - **Every decision has a time limit**: 150 ms on a CPU slowed 4×. The robot then waits a human-looking 0.4-1.5 s (scaled by the speed
   setting): quick for an obvious play, longer for a hard one.
+- **Search effort is counted in iterations, not milliseconds.** Each difficulty's iteration budget is sized to fit the time limit on a
+  phone, and the time limit stays as a safety net in the browser.
+  - **Why.** The same seed then gives the same game, and `sim` and `balance` give the same results however busy the PC is, for
+    example with three sessions at work side by side.
 - **Shared tools.**
   - **Hand decomposition**: the fewest plays a hand can be cleared in. It's the core of every climbing-game robot and of Group.
   - **Determinization**: deal the unseen cards at random, consistent with what's been seen (voids shown by not following suit, cards
@@ -452,6 +469,9 @@ These are shared scripts, run from a game's folder, and recordings go to `record
 | `npm run loadtime` | Time to interactive on laptop, phone and slow phone; fails above 4 s |
 | `npm run look` / `reel` | Screenshots and videos per level, for review |
 
+In the waves, game sessions run every check except `perf` and `loadtime`. The merge sessions run those one game at a time, because
+Chrome with a slowed CPU, run side by side on one PC, would skew every session's timings.
+
 Each game has the same play strategies:
 
 - **Novice**: plays the first legal move.
@@ -506,7 +526,7 @@ Each game has the same play strategies:
 - **Balance and pace.** The same win-share targets as Crazy Eights. A hand takes 2-4 minutes. Pagat's penalty scoring shows on the
   sheet.
 
-### Dou Dizhu (Part 5)
+### Dou Dizhu (Part 7)
 
 - **The table.** Three seats. The landlord's plate wears a hat badge, and the three landlord cards are turned up for all to see.
 - **Bidding.** Buttons for 1, 2, 3 and Pass. A robot's bid shows on its plate.
@@ -534,7 +554,7 @@ Each game has the same play strategies:
   - Solid's score should go up on Easy, sit near even on Normal, and go down on Hard.
   - A hand takes 2-4 minutes.
 
-### Guandan (Part 6)
+### Guandan (Part 8)
 
 - **The table.** Four seats, with your partner opposite. Each team's level shows on its side of the score badge, and the level being
   played shows large at the start of each hand. The two wild ♥ level cards wear the gold badge.
@@ -565,7 +585,7 @@ Each game has the same play strategies:
   - A hand takes 5-8 minutes. A full match from 2 to A is long, so it saves and resumes, and a "short match" setting starts both
     teams at 10.
 
-### Solitaire: Klondike (Part 7)
+### Solitaire: Klondike (Part 5)
 
 - **The table.** Seven tableau columns, the stock and waste top-left, and four foundations top-right. It's seen almost from above, on
   the carpet inside a closed ring of pillows.
@@ -594,7 +614,7 @@ Each game has the same play strategies:
   - Novice should win sometimes;
   - the solver should check every baked seed.
 
-### Bridge and MiniBridge (Part 8)
+### Bridge and MiniBridge (Part 6)
 
 - **The table.**
   - You're South, with your partner North across.
@@ -687,18 +707,105 @@ Each game has the same play strategies:
   - A hand takes 6-10 minutes.
   - A match saves and resumes, and has the same "short match" setting.
 
+## Working in parallel
+
+After the base, each game lives in its own folder, so the games can be built side by side. Each game gets one Claude session, in its
+own git worktree and branch. Commits stay local, and nothing is pushed.
+
+**`CLAUDE.md` needs a change first.** Its rule 1 ("Do not commit or push") stops every session from committing, and it outranks what
+a session is told in chat. That change is yours to make. Until then, you commit each worktree's work yourself. One possible wording:
+
+> Do not push. In a game worktree, commit to that worktree's branch only, and never merge. Only the session in the main checkout
+> merges branches into main, and only when asked.
+
+### Who does what
+
+| Session | Where | Builds | Commits | Merges |
+|---|---|---|---|---|
+| The base | This checkout, on `main` | Parts 1-3 | You do, or the session if `CLAUDE.md` allows it | - |
+| A game | `../card-<id>`, on branch `game/<id>` | Its part | To its own branch | Never |
+| A merge | This checkout, on `main` | Merge 1, and Part 10 | The merges | When asked |
+
+Git won't check out `main` in two worktrees at once, so merges can only happen in this checkout.
+
+### Starting a game session
+
+```bash
+git worktree add ../card-big-two -b game/big-two
+cd ../card-big-two && npm install && claude
+```
+
+Then tell the session: "Implement Part 4 (Big Two) of `ai/plan_0.md` in this worktree." Each worktree needs its own `node_modules`,
+which takes a few hundred MB.
+
+### The rules for a game session
+
+1. **Work in `games/<id>/`.**
+2. **Only add to `shared/`**: new files, new exports, and new options whose defaults keep today's behaviour. Never change what
+   existing shared code does. If the game needs that, it works around it inside its own folder and writes the change down as a
+   shared request.
+3. **Leave alone**:
+   - every dependency, so `package-lock.json` never conflicts;
+   - the root `README.md`, `THIRD_PARTY_NOTICES.md` and `ai/plan_0.md`.
+4. **Commit to `game/<id>` only.** Never push, and never merge.
+5. **Write the summary to `ai/next_0/<id>.md`**: what's in, what was measured, what's left, and a "Shared requests" list.
+   Screenshots go in `ai/next_0/<id>/`.
+6. **Run every check except `perf` and `loadtime`**, which the merge sessions run one game at a time.
+7. **If the game can't be finished**, commit what's there, with the summary saying what's left. The merge session doesn't merge an
+   unfinished game, and the next session picks up its branch.
+
+### Two waves
+
+- **Wave 1 (Parts 4-6): Big Two, Solitaire, Bridge.** Each is the first game to use a shared piece:
+  - Big Two, the climbing engine;
+  - Bridge, the trick engine;
+  - Solitaire, drag and drop and the top-down camera.
+
+  Their shared requests harden that code.
+- **Wave 2 (Parts 7-9): Dou Dizhu, Guandan, Shengji.** They branch from `main` after merge 1 and build on the hardened engines. Dou
+  Dizhu and Guandan push the climbing engine with jokers, wild cards and bombs. Shengji extends the trick engine with pairs, tractors
+  and throws.
+- **All six at once would also work.** It's faster, but two or three sessions would then want the same engine changed in different
+  ways, and the merges would be harder.
+
+### A merge
+
+In this checkout, when asked:
+
+1. **Merge each branch** with `git merge --no-ff game/<id>`, in part order. With the add-only rule, conflicts should be rare. In
+   `shared/`, they're resolved by keeping both additions.
+2. **Apply the shared requests** from each `ai/next_0/<id>.md`, and remove the workarounds they replace.
+3. **Run `npm test` and `npm run build` at the root.** They cover every game, so a shared change that breaks another game shows up
+   here.
+4. **Run `perf` and `loadtime`** in each game, one at a time.
+5. **Commit**, and remove the merged worktrees (`git worktree remove ../card-<id>`).
+
+### What the base sets up for this
+
+- **All seven game folders as stubs** (Part 1), so the workspace list and `package-lock.json` are final before any branch starts.
+- **Every dependency any game needs** (Part 2).
+- **A dev server port per game** in `makeConfig` (Part 1).
+- **Recordings in this checkout's `recordings/`**, from any worktree (Part 1).
+- **`shared/API.md`** (Part 2): the interfaces every game session reads first.
+- **Robot search budgets in iterations** (Part 2), so `sim` and `balance` don't depend on how busy the PC is.
+
 ## Parts
 
-Each part ends with something that builds, passes its checks and passes `wrangler deploy --dry-run`.
+Every part ends with something that builds, passes its checks and passes `wrangler deploy --dry-run`.
 
-### Part 1: The workspace and the shell
+### The base: one session, in this checkout
 
-- The npm workspace, `shared/vite.js`, the shared loading-screen template, and the per-game `wrangler.jsonc` and `_headers`.
+#### Part 1: The workspace and the shell
+
+- The npm workspace, `shared/vite.js` with a dev port per game, and the shared loading-screen template. Also the per-game
+  `wrangler.jsonc` and `_headers`.
 - `deploy-all.mjs`, the predeploy warning and the single-file build.
 - Poker's shell ported into `shared/`: menu, pause, settings, the links, the version, quality levels, the render loop, carpet,
   pillows, cards (52 for now), sounds and saves.
-- The budget, dist and load-time checks, run per game.
-- One game folder, `games/crazy-eights`, showing the carpet and a squared deck.
+- The budget, dist and load-time checks, run per game. Recordings go to this checkout's `recordings/<id>/`.
+- **All seven game folders, as stubs**: `package.json`, `vite.config.js` and an `index.html` showing the carpet. That fixes the
+  workspace list and `package-lock.json` before any branch starts. A stub has no `wrangler.jsonc`, so deploys skip it.
+- `games/crazy-eights` with its `wrangler.jsonc`, showing the carpet and a squared deck.
 
 **Done when**:
 
@@ -707,22 +814,31 @@ Each part ends with something that builds, passes its checks and passes `wrangle
 - the single file opens from disk;
 - the measured bundle confirms or corrects the 200-220 KB estimate.
 
-### Part 2: Pieces for every card game
+#### Part 2: Pieces for every card game
 
 - Card ids with jokers and two decks, an atlas of 54 faces and 2 backs, the joker art, and the shader's marks.
 - The deck view at 108, the shuffle shows at any count, the spray and paced deals.
 - The hand with its three layouts, selection, sorting and keyboard.
-- Seats for 1-5, the pile, the trick, the discard, the result card and the score sheet.
+- **Drag and drop**: a card or a run follows the pointer, raised and casting a shadow, and drops onto the nearest legal place. It's
+  used by Solitaire and by moving cards in your hand.
+- **The near-top-down camera** for Solitaire.
+- Seats for 1-5, the pile, the trick, the discard, dummy, the result card and the score sheet.
 - The rules kit: deck, climbing, tricks, match and combination search.
-- The robot worker host, decomposition and determinization.
+- The robot worker host, decomposition, determinization, and search budgets counted in iterations.
 - The lesson engine and Pip's placement, Hint and Why?, and `window.__game`.
 - The generalized play harness.
 - A dev-only sandbox (`?sandbox`) that deals any hand size from one or two decks.
+- **Every dependency any game will need**, installed, so `package-lock.json` is final.
+- **`shared/API.md`**, with a short example of each interface the game sessions build on:
+  - the rules shape and the climbing and trick engines;
+  - the hand, seats and play areas;
+  - the robot host and the lesson engine;
+  - the test hook and the play harness.
 
 **Done when** the sandbox's 27-card and 33-card hands pass `viewports` at every profile, in every layout Auto picks, turning the phone
 mid-hand. And when `perf` with all 108 cards moving holds poker's frame rates at each level.
 
-### Part 3: Crazy Eights
+#### Part 3: Crazy Eights
 
 Rules, robots, lessons, Why?, the strategies, balance and the checks.
 
@@ -733,40 +849,54 @@ Rules, robots, lessons, Why?, the strategies, balance and the checks.
 - balance is inside its targets;
 - `viewports`, `perf` and `loadtime` pass.
 
-The same holds for every game part below.
+In the waves, the same holds for every game part, except that `perf` and `loadtime` move to the merge.
 
-### Part 4: Big Two
+Then the base is committed, and wave 1 branches from that commit.
+
+### Wave 1: three sessions, one worktree each
+
+#### Part 4: Big Two
 
 The climbing engine in full: the Play button's labels, Hint cycling, and the five-card hand comparisons.
 
-### Part 5: Dou Dizhu
+#### Part 5: Solitaire
+
+The top-down layout, tap-to-move, undo, the solver, the baked seeds and auto-complete.
+
+#### Part 6: Bridge and MiniBridge
+
+The trick engine in full, the bidding box, Robot Standard, the double-dummy solver, claims, Chicago scoring, MiniBridge and both
+lesson tracks.
+
+### Merge 1, in this checkout
+
+- Merge Parts 4-6 as described in "A merge".
+- Apply their shared requests.
+- Run every game's checks, with `perf` and `loadtime` one game at a time.
+- Commit. Wave 2 branches from that commit.
+
+### Wave 2: three sessions, one worktree each
+
+#### Part 7: Dou Dizhu
 
 Bidding, jokers, three seats, Group and the card counter.
 
-### Part 6: Guandan
+#### Part 8: Guandan
 
 Two decks, wild cards and the chooser, bombs, tribute, levels, partners, and a match that saves and resumes.
 
-### Part 7: Solitaire
-
-The top-down layout, drag and drop, tap-to-move, undo, the solver, the baked seeds and auto-complete.
-
-### Part 8: Bridge and MiniBridge
-
-The trick engine, dummy, the bidding box, Robot Standard, the double-dummy solver, claims, Chicago scoring, MiniBridge and both
-lesson tracks.
-
-### Part 9: Shengji
+#### Part 9: Shengji
 
 The paced deal and declaring, the kitty, pairs, tractors and throws, points and levels.
 
-### Part 10: Every game together
+### Part 10: The final merge, in this checkout
 
+- Merge Parts 7-9 and apply their shared requests, as in merge 1.
 - `npm run build` and `npm test` across all seven games, and `npm run deploy -- --dry-run` for all.
-- The full set of checks in each game, with recordings for review.
+- `perf` and `loadtime` in each game, one at a time, with recordings for review.
 - Tuning against what they find.
 - The README for the set and `THIRD_PARTY_NOTICES.md`.
-- Then `ai/next_0.md`.
+- Then `ai/next_0.md`, drawn from the seven summaries in `ai/next_0/`.
 
 ## Not verified
 
@@ -785,9 +915,9 @@ The paced deal and declaring, the kitty, pairs, tractors and throws, points and 
 ## Risks
 
 1. **Scope.** Seven games, each with rules, robots, lessons and checks.
-   - **Mitigation.** The shared pieces carry most of the work. Each game part finishes one game, and I stop at a finished game, not
-     midway (Decision 5).
-   - Expect this plan to take more than one implementation session.
+   - **Mitigation.** The shared pieces carry most of the work, and after the base the games are built three at a time (Decision 5).
+     An unfinished game isn't merged.
+   - Expect nine sessions in all: the base, six games and two merges.
 2. **Big hands on small phones.** A 27- to 33-card hand on a 360 px screen is the hardest layout here.
    - Part 2 tests it with the sandbox before any game depends on it. Columns are the fallback that real Chinese apps use.
    - If no layout meets 12 px indices and 28 px strips, the hand scrolls sideways as a last resort, rather than shrinking.
@@ -797,12 +927,17 @@ The paced deal and declaring, the kitty, pairs, tractors and throws, points and 
 4. **Bridge's solver may be slow on phones.** Hard then searches only late in the hand. Normal's heuristics are the floor, and they're
    respectable.
 5. **A change in `shared/` reaches every game.** The root `npm test` and `npm run build` run every game's tests and budget, so a change
-   that breaks one game fails at once.
-6. **Rule disputes.** House rules are settings, with tests, and lessons teach the defaults. A player who expects another variant can
+   that breaks one game fails at once. In the waves, game sessions only add to `shared/`, and each merge runs every game's checks
+   before it's committed.
+6. **Merges in `shared/`.** Sessions that keep to the add-only rule rarely conflict, but a session might not, or a workaround might
+   grow into a second copy of a shared piece.
+   - The merge reads each branch's `shared/` diff and its shared requests before merging.
+   - Wave 1 has one session per engine, so no two sessions in it work on the same engine.
+7. **Rule disputes.** House rules are settings, with tests, and lessons teach the defaults. A player who expects another variant can
    switch it.
-7. **Two backs and 108 cards on Low.** Texture memory is sized from the screen and measured per level. If it's too much, Low uses one
+8. **Two backs and 108 cards on Low.** Texture memory is sized from the screen and measured per level. If it's too much, Low uses one
    back colour and smaller face layers.
-8. **Taste.** The jokers, the pillow palettes and the hand's feel will want a round of your feedback, as poker's look did.
+9. **Taste.** The jokers, the pillow palettes and the hand's feel will want a round of your feedback, as poker's look did.
 
 ## Files
 
@@ -813,7 +948,9 @@ THIRD_PARTY_NOTICES.md        three (MIT), the OFL font
 .gitignore                    + recordings/, .wrangler/, dist-single/
 shared/
   package.json                @card/shared; three 0.187.0
-  vite.js                     makeConfig(): version tag, loading-screen template, single file, code splitting, _headers
+  vite.js                     makeConfig(): version tag, loading-screen template, single file, code splitting, _headers,
+                              dev port
+  API.md                      the interfaces game sessions build on, with examples
   loading.html                the loading screen template: links, progress, version
   src/
     boot.js                   probe, font, loading → menu (from poker's main.js)
@@ -838,8 +975,8 @@ shared/
 games/
   crazy-eights/ big-two/ doudizhu/ guandan/ solitaire/ bridge/ shengji/
     package.json              dev, build, test, deploy, sim, balance, play, lessons, viewports, perf, loadtime, look, reel
-    wrangler.jsonc            name: "<id>", "preview_urls": false, assets from ./dist
-    vite.config.js            makeConfig({ id, title, accent })
+    wrangler.jsonc            name: "<id>", "preview_urls": false, assets from ./dist (stubs have none)
+    vite.config.js            makeConfig({ id, title, accent, port })
     index.html                title and description; the loading screen comes from the shared template
     public/favicon.svg
     src/
@@ -854,5 +991,7 @@ games/
     tools/strategies.mjs      novice, solid, clicker, learner
     README.md                 the game, its rules and settings, and how to fork it
   solitaire/tools/bake-seeds.mjs   the winnable seeds, checked by the solver
-ai/next_0.md                  written at the end
+ai/next_0/<id>.md             each game session's summary and shared requests (screenshots in ai/next_0/<id>/)
+ai/next_0.md                  written by the final merge
+recordings/<id>/              git-ignored; written here from every worktree
 ```

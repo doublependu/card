@@ -161,9 +161,11 @@ export class App {
     this.table.plates.hideAll();
     this.table.pillows.colour?.(Object.fromEntries(ROBOTS.slice(0, 5).map((r, k) => [k + 1, r.look.body])));
     const items = this.def.menu(this);
-    const title = GAME.chinese ? h('span', {}, GAME.title, ' ', h('small', { lang: 'zh', class: 'zh' }, GAME.chinese)) : GAME.title;
+    // A game known by a Chinese name shows it (pinyin, then characters) at the start of the line under its English title
+    const native = [GAME.pinyin, GAME.chinese && h('span', { lang: 'zh' }, GAME.chinese)].filter(Boolean);
+    const sub = native.length ? h('span', {}, h('b', { class: 'aka' }, native[0], native[1] ? ' ' : null, native[1]), ' · ', this.def.tagline) : this.def.tagline;
     const box = h('div', { class: 'box' },
-      this.header(title, this.def.tagline),
+      this.header(GAME.title, sub),
       h('div', { class: 'stack-list' },
         ...items.map((it, i) => h('button', { class: `big${i === 0 ? ' primary' : ''}`, 'data-go': it.id, onclick: it.onClick },
           h('span', {}, h('b', {}, it.title), it.sub ? h('small', {}, it.sub) : null), h('span', { class: 'right' }, it.right ?? '▶'))),

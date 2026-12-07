@@ -9,9 +9,9 @@ first card.
 | Big Two | [`games/big-two`](games/big-two) | 4 | Climb with singles, pairs and poker hands; 2s are high |
 | Solitaire | [`games/solitaire`](games/solitaire) | 1 | Klondike |
 | Bridge | [`games/bridge`](games/bridge) | 4 | Contract bridge, with MiniBridge to start |
-| Dou Dizhu 斗地主 | [`games/doudizhu`](games/doudizhu) | 3 | Fight the landlord |
-| Guandan 掼蛋 | [`games/guandan`](games/guandan) | 4 | Two decks, partners, climb through the levels |
-| Shengji 升级 | [`games/shengji`](games/shengji) | 4 | Tractor: trumps, points and levels |
+| Fight the Landlord | [`games/doudizhu`](games/doudizhu) | 3 | Dou Dizhu 斗地主: two peasants against one |
+| Throwing Eggs | [`games/guandan`](games/guandan) | 4 | Guandan 掼蛋: two decks, partners, climb through the levels |
+| Tractor | [`games/shengji`](games/shengji) | 4 | Shengji 升级: trumps, points and levels |
 
 Each game loads in about a second, runs on a five-year-old laptop without a graphics card and on an entry-level phone, picks its
 graphics level from a quick look at the device (with Low, Medium and High in Settings), and comes as a single HTML file to download

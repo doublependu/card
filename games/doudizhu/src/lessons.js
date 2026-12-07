@@ -61,7 +61,7 @@ export const LESSONS = [
   {
     id: 'ranks', title: 'Ranks, with the jokers', sub: '3 is low; 2, then the jokers, are high',
     async run(lesson) {
-      await lesson.say(['Welcome to Dou Dizhu, Fight the Landlord! I’m Pip.', 'Three play: one landlord against two peasants who play together. The first to play all their cards wins for their side.']);
+      await lesson.say(['Welcome to Fight the Landlord, Dou Dizhu in Chinese! I’m Pip.', 'Three play: one landlord against two peasants who play together. The first to play all their cards wins for their side.']);
       await lesson.say(['Suits don’t matter at all. Ranks go from 3, the lowest, up through 10, J, Q, K and A to 2.', 'Above the 2 are the two jokers: the black joker, then the red joker, the highest card of all.']);
       await lesson.quiz('Which single is higher?', ['A♠', '2♦'], 1, ['The 2 is above the ace, whatever the suits.']);
       await lesson.quiz('And between these two?', ['Black joker', '2♠'], 0, [null, 'The jokers are above every 2.']);
@@ -327,7 +327,7 @@ export const LESSONS = [
       await lesson.say(['You went out first: the landlord wins. Weak cards first, top cards to win the lead back, and the last play goes out.',
         'The counter told you the ace was safe. Without it, count as you play: there are four 2s and two jokers, and an ace is only top once they’re all gone.']);
       lesson.coach.hideBubble();
-      await lesson.say('That’s Dou Dizhu. Turn Hints on in Settings and I’ll be at the ? button in every game.');
+      await lesson.say('That’s Fight the Landlord. Turn Hints on in Settings and I’ll be at the ? button in every game.');
     }
   }
 ];

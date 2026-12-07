@@ -1,12 +1,12 @@
-# Shengji
+# Tractor
 
-Shengji (升级), or Tractor: four players in partnerships with two packs and four jokers, trumps declared during the deal, an 8-card
+Shengji (升级): four players in partnerships with two packs and four jokers, trumps declared during the deal, an 8-card
 kitty, pairs, tractors and throws, and points (5s, 10s and kings) that move your team up the levels from 2 to past A. You sit South
 with a robot partner against two robots. Nine lessons with Pip cover the point cards, the trump order, declaring, the kitty,
 following, pairs and tractors, throws, scoring, and the kitty bonus on the last trick.
 
 Part of [card](../../README.md): one npm workspace, one Cloudflare Worker per game. The shared table, cards, hand, shell, save,
-robots and lessons are in [`shared/`](../../shared/API.md); this folder holds only what makes it Shengji.
+robots and lessons are in [`shared/`](../../shared/API.md); this folder holds only what makes it Tractor.
 
 | | |
 |---|---|

@@ -162,7 +162,7 @@ export function check(state, m) {
     if (!state.trick.length) return leadError(m.cards, ctx);
     return followError(state.hands[m.seat], classify(state.trick[0].cards, ctx), m.cards, ctx);
   }
-  return 'That isn’t a move in Shengji.';
+  return 'That isn’t a move in Tractor.';
 }
 
 /** Why a set of cards can't be led, or null */

@@ -24,8 +24,8 @@
       .card { width: min(440px, 100%); background: var(--panel); border: 1px solid rgba(255, 210, 63, .25); border-radius: 16px; padding: 22px 22px 16px; text-align: center; box-shadow: 0 20px 60px rgba(0,0,0,.45); }
       .logo { width: 64px; height: 64px; display: block; margin: 0 auto 8px; }
       h1 { margin: 0; font-size: 28px; letter-spacing: .5px; color: var(--ink); }
-      h1 small { font-size: 18px; font-weight: 600; color: var(--dim); margin-left: 6px; }
       .tag { margin: 4px 0 16px; color: var(--dim); }
+      .aka { font-weight: 600; color: var(--ink); white-space: nowrap; }
       .bar { height: 6px; background: rgba(255,255,255,.12); border-radius: 3px; overflow: hidden; }
       .bar i { display: block; height: 100%; width: 8%; background: linear-gradient(90deg, var(--green), var(--maize)); transition: width .2s; }
       #load-note { margin: 8px 0 14px; color: var(--dim); min-height: 1.4em; font-size: 13px; }
@@ -49,8 +49,8 @@
       <a class="ribbon" href="%REPO_URL%" target="_blank" rel="noopener">Fork me on GitHub</a>
       <div class="card">
         <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="10" fill="#06190b" stroke="#5cb947" stroke-opacity=".35" /><path d="M4 60V4H22L32 18 42 4H60V60H48V16H36V36H28V16H16V60Z" fill="#5cb947" /><circle cx="40" cy="48" r="7" fill="#ffd23f" /></svg>
-        <h1>%TITLE%%CHINESE%</h1>
-        <p class="tag">%TAGLINE%</p>
+        <h1>%TITLE%</h1>
+        <p class="tag">%NATIVE%%TAGLINE%</p>
         <div class="bar" role="progressbar" aria-label="Loading"><i id="load-bar"></i></div>
         <p id="load-note">Shuffling up…</p>
         <nav class="links">

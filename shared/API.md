@@ -13,7 +13,7 @@ table, the play scripts and the lessons work without changes here.
 ```
 games/<id>/
   package.json        name @card/<id>; scripts point at ../../shared/tools
-  vite.config.js      makeConfig({ id, title, chinese, tagline, accent, port, versionCorner })
+  vite.config.js      makeConfig({ id, title, pinyin, chinese, tagline, accent, port, versionCorner })
   wrangler.jsonc      an assets-only Worker serving ./dist; "preview_urls": false
   index.html          <!--card:shell--> and <script type="module" src="./src/main.js">
   src/main.js         boot(game)
@@ -216,10 +216,11 @@ button (placed clear of the same), and shows hints (`showHint(on)`).
 
 ## The build — `vite.js`
 
-`makeConfig({ id, title, chinese, tagline, accent, port, versionCorner: 'top-left' | 'bottom-left' })`: injects the loading screen
-(`loading.html`) with the fork and Maize.Live links and the `v.<4-char commit>` tag, defines `__SINGLE__` and `__GAME__`, splits
-`tutorial`, `bots` and `lessons` into lazy chunks, writes `dist/_headers`, and with `--mode single` builds the one-file download into
-`dist/<id>.html`.
+`makeConfig({ id, title, pinyin, chinese, tagline, accent, port, versionCorner: 'top-left' | 'bottom-left' })`: injects the loading
+screen (`loading.html`) with the title (the English name: Fight the Landlord, not Dou Dizhu), the line under it (`pinyin chinese ·
+tagline`, or the tagline alone; the menu shows the same), the fork and Maize.Live links and the `v.<4-char commit>` tag, defines
+`__SINGLE__` and `__GAME__`, splits `tutorial`, `bots` and `lessons` into lazy chunks, writes `dist/_headers`, and with `--mode single`
+builds the one-file download into `dist/<id>.html`.
 
 ## Tools — `tools/`
 

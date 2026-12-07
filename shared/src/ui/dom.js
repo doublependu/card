@@ -25,8 +25,8 @@ export const ZOOM_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx=
 export const FIT_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 export const SHEET_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3.5" width="14" height="17" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
 
-/** The game being run (from the Vite config): { id, title, chinese, singleName, repo } */
-export const GAME = typeof __GAME__ !== 'undefined' ? __GAME__ : { id: 'card', title: 'Cards', chinese: '', singleName: 'card.html', repo: 'https://github.com/doublependu/card' };
+/** The game being run (from the Vite config): { id, title, pinyin, chinese, singleName, repo } */
+export const GAME = typeof __GAME__ !== 'undefined' ? __GAME__ : { id: 'card', title: 'Cards', pinyin: '', chinese: '', singleName: 'card.html', repo: 'https://github.com/doublependu/card' };
 export const MAIZE_URL = 'https://maize.live';
 /** Opened from disk, or the single-file build: no download link, no worker */
 export const SINGLE = (typeof __SINGLE__ !== 'undefined' && __SINGLE__) || (typeof location !== 'undefined' && location.protocol === 'file:');

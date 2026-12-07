@@ -8,7 +8,7 @@ import { levelText } from './rules/cards.js';
 const seed = () => new URLSearchParams(location.search).get('seed');
 
 export const game = {
-  tagline: 'Tractor: trumps, points and levels with a partner',
+  tagline: 'Trumps, points and levels with a partner',
   cardSize: 'bridge',
   table: { count: 108, seats: 4, direction: 'ccw', palette: 'brocade', reserve: 25, fitPoints: shengjiFit, trickInset: 0.28, sortKeys },
   hand: { dim: true },
@@ -43,7 +43,7 @@ export const game = {
   lessons: () => import('./lessons.js'),
   learnSub: 'Nine lessons with Pip: points, trumps, the kitty, tractors and throws',
   rulesPage: () => ({
-    sub: 'Shengji (升级), or Tractor: Pagat’s rules',
+    sub: 'Tractor (Shengji, 升级), Pagat’s rules',
     body: [
       h('h3', {}, 'Teams, cards and levels'),
       'Four players in two teams: you and your partner opposite against the other two. Two packs with four jokers (108 cards): 25 each, and 8 left face down as the kitty. Play goes anticlockwise. Each team has a level, starting at 2; the first team past A wins. The level of the team that starts the hand is the trump rank for that hand.',

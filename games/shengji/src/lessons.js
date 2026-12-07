@@ -78,7 +78,7 @@ export const LESSONS = [
   {
     id: 'teams', title: 'Teams and the point cards', sub: 'Partners, 5s, 10s and kings',
     async run(lesson) {
-      await lesson.say(['Welcome to Shengji, or Tractor! I’m Pip.', 'Four players in two teams: you and your partner opposite (North) against East and West. Two packs with their four jokers: 108 cards, 25 each and 8 left over.']);
+      await lesson.say(['Welcome to Tractor, Shengji in Chinese! I’m Pip.', 'Four players in two teams: you and your partner opposite (North) against East and West. Two packs with their four jokers: 108 cards, 25 each and 8 left over.']);
       await lesson.say(['Some cards are worth points: each 5 is worth 5, each 10 and each king 10. That’s 200 points in the two packs.', 'One team starts the hand, the declarers. The other team, the defenders, try to win tricks with 80 points or more in them.']);
       await lesson.quiz('How many points are in this trick: K♠ 10♠ 5♠ 3♠?', ['15', '25', '28'], 1, ['Kings and 10s are 10 each, the 5 is 5: 10 + 10 + 5.', null, 'The 3 isn’t worth anything: only 5s, 10s and kings count.']);
       await lesson.say('Now on a real hand. East started, so you and North are the defenders this time: every point you win counts.', { buttons: go });

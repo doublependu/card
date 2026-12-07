@@ -1,13 +1,13 @@
-# Guandan 掼蛋
+# Throwing Eggs
 
-"Throwing Eggs": two teams of two, partners opposite, two decks with four jokers. Each hand is played at a level, and the two hearts of
+Guandan (掼蛋): two teams of two, partners opposite, two decks with four jokers. Each hand is played at a level, and the two hearts of
 that rank are wild. Beat the play on the table with a higher play of the same kind (singles, pairs, triples, full houses, straights,
 tubes and plates), or with a bomb, or pass. The team with the first player out climbs the levels from 2 to A. A 1-2 finish is worth 3
 (or 4), a 1-3 two, a 1-4 one. Win a hand at your own A with a 1-2 or 1-3 to take the match. From the second hand on, the losers pay
 tribute. You play with a robot partner against two robots. The rules are [Pagat's](https://www.pagat.com/climbing/guan_dan.html).
 
 Part of [card](../../README.md): one npm workspace, one Cloudflare Worker per game. The shared table, cards, hand, shell, save,
-robots and lessons live in [`shared/`](../../shared/API.md). This folder holds only what makes it Guandan.
+robots and lessons live in [`shared/`](../../shared/API.md). This folder holds only what makes it Throwing Eggs.
 
 | | |
 |---|---|

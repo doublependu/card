@@ -1,4 +1,4 @@
-// The Vite config every game shares. A game's vite.config.js is one call: makeConfig({ id, title, tagline, accent, port }).
+// The Vite config every game shares. A game's vite.config.js is one call: makeConfig({ id, title, pinyin, chinese, tagline, accent, port }).
 //
 // - The version: v.ab12, the first four characters of the monorepo's commit, put into the markup so it paints with the loading screen.
 // - The loading screen: one template (loading.html) filled with the game's title, so seven copies of the markup can't drift.
@@ -26,10 +26,12 @@ function commitPrefix() {
 const TEMPLATE = readFileSync(new URL('./loading.html', import.meta.url), 'utf8');
 
 /** The head and body parts of the shared shell, filled in for one game */
-export function shellParts({ id, title, chinese = '', tagline, accent, version, versionCorner = 'top-left' }) {
+export function shellParts({ id, title, pinyin = '', chinese = '', tagline, accent, version, versionCorner = 'top-left' }) {
+  // A game known by a Chinese name shows it (pinyin, then characters) at the start of the line under its English title
+  const native = [pinyin, chinese && `<span lang="zh">${chinese}</span>`].filter(Boolean).join(' ');
   const fill = (s) => s
     .replaceAll('%TITLE%', title)
-    .replaceAll('%CHINESE%', chinese ? ` <small lang="zh">${chinese}</small>` : '')
+    .replaceAll('%NATIVE%', native ? `<b class="aka">${native}</b> · ` : '')
     .replaceAll('%TAGLINE%', tagline)
     .replaceAll('%ACCENT%', accent)
     .replaceAll('%REPO_URL%', `${REPO}/tree/main/games/${id}`)
@@ -95,7 +97,7 @@ export function makeConfig(game) {
       base: './',
       define: {
         __SINGLE__: JSON.stringify(single),
-        __GAME__: JSON.stringify({ id, title: game.title, chinese: game.chinese ?? '', singleName, repo: `${REPO}/tree/main/games/${id}` })
+        __GAME__: JSON.stringify({ id, title: game.title, pinyin: game.pinyin ?? '', chinese: game.chinese ?? '', singleName, repo: `${REPO}/tree/main/games/${id}` })
       },
       plugins: [shell(), ...(single ? [viteSingleFile({ removeViteModuleLoader: true }), placeSingle()] : [headers()])],
       worker: { format: 'es' },

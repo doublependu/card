@@ -73,8 +73,8 @@ export const LESSONS = [
   {
     id: 'level', title: 'Two decks and the level', sub: '108 cards, two teams, and the rank that beats an ace',
     async run(lesson) {
-      await lesson.say(['Welcome to Guandan! I’m Pip.', 'Four players in two teams: your partner sits opposite you. The aim is for your team to get rid of its cards first, hand after hand, and climb the levels from 2 to A.']);
-      await lesson.say(['Guandan uses two decks with all four jokers: 108 cards, 27 each.', 'Every hand is played at a level. The first is at 2.']);
+      await lesson.say(['Welcome to Throwing Eggs, Guandan in Chinese! I’m Pip.', 'Four players in two teams: your partner sits opposite you. The aim is for your team to get rid of its cards first, hand after hand, and climb the levels from 2 to A.']);
+      await lesson.say(['Throwing Eggs uses two decks with all four jokers: 108 cards, 27 each.', 'Every hand is played at a level. The first is at 2.']);
       await lesson.say('Let’s deal one.', { buttons: ok });
       lesson.coach.hideBubble();
       const { game, play, name } = lessonGame(lesson, { hands: ['2c As', '', '', 'Kd'], opening: true, turn: 3 });
@@ -178,7 +178,7 @@ export const LESSONS = [
       };
       await until(play());
       await lesson.quiz('Which of these is a plate?', ['7 7 7 8 8 8', '7 7 8 8 9 9', '7 8 9 10 J'], 0, [null, 'Three pairs in a row: that’s a tube.', 'Five in a row: that’s a straight.']);
-      await lesson.quiz('Can a straight have six cards?', ['Yes', 'No'], 1, ['In Guandan a straight is always exactly five cards.']);
+      await lesson.quiz('Can a straight have six cards?', ['Yes', 'No'], 1, ['In Throwing Eggs a straight is always exactly five cards.']);
     }
   },
   {
@@ -326,7 +326,7 @@ export const LESSONS = [
       };
       await until(play());
       await lesson.quiz('Your team is at A and finishes 1-4. What happens?', ['You win the match', 'A failed try at A', 'You drop to 2 at once'], 1, ['At A only a 1-2 or 1-3 wins the match.', null, 'You drop to 2 only after three failed tries.']);
-      await lesson.say(['That’s Guandan. Play for your partner: feed them low cards when they’re nearly out, keep your bombs for an opponent about to go out, and let your partner’s winning plays stand.', 'Turn Hints on in Settings and I’ll be at the ? button in every game.']);
+      await lesson.say(['That’s Throwing Eggs. Play for your partner: feed them low cards when they’re nearly out, keep your bombs for an opponent about to go out, and let your partner’s winning plays stand.', 'Turn Hints on in Settings and I’ll be at the ? button in every game.']);
     }
   }
 ];

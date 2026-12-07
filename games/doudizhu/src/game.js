@@ -10,7 +10,7 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const signed = (n) => (n > 0 ? `+${n}` : String(n));
 
 export const game = {
-  tagline: 'Fight the Landlord: two peasants against one',
+  tagline: 'Two peasants against one',
   cardSize: 'bridge',
   table: {
     count: 54, seats: 3, direction: 'ccw', palette: 'brocade', deckSpot: MIDDLE, fitPoints: doudizhuFit, reserve: 17,
@@ -54,7 +54,7 @@ export const game = {
   },
   lessons: () => import('./lessons.js'),
   rulesPage: () => ({
-    sub: 'Dou Dizhu (斗地主, Fight the Landlord), Pagat’s rules',
+    sub: 'Fight the Landlord (Dou Dizhu, 斗地主), Pagat’s rules',
     body: [
       h('h3', {}, 'The aim'),
       'One player, the landlord, plays alone against the other two, the peasants, who play as a team. The first to play all their cards wins the hand for their side.',

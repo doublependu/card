@@ -1,6 +1,6 @@
-# Dou Dizhu 斗地主
+# Fight the Landlord
 
-Fight the Landlord: one player, the landlord, plays alone against two peasants who play as a team. Bid 1, 2 or 3 to be the landlord
+Dou Dizhu (斗地主): one player, the landlord, plays alone against two peasants who play as a team. Bid 1, 2 or 3 to be the landlord
 and take the three cards left from the deal, then shed your hand first: beat the play on the table with a higher combination of the
 same kind (singles, pairs, triples with a single or a pair, straights, pairs in a row, airplanes with wings, four with two), or play a
 bomb, or the rocket. Each bomb or rocket doubles the stake, and so does a spring or an anti-spring. Three players: you and two robots.
@@ -8,7 +8,7 @@ Scores are points only. The most points after the match's hands (10 by default) 
 [Pagat's](https://www.pagat.com/climbing/doudizhu.html).
 
 Part of [card](../../README.md): one npm workspace, one Cloudflare Worker per game. The shared table, cards, hand, shell, save,
-robots and lessons live in [`shared/`](../../shared/API.md). This folder holds only what makes it Dou Dizhu.
+robots and lessons live in [`shared/`](../../shared/API.md). This folder holds only what makes it Fight the Landlord.
 
 | | |
 |---|---|
@@ -45,6 +45,6 @@ npm run deploy     # build, then wrangler deploy (needs your Cloudflare login)
 Copy this folder to `games/<your-game>/`. Change the `name` in `package.json` and `wrangler.jsonc`, and the title and port in
 `vite.config.js`. Then replace `src/rules`, `src/bots`, `src/play.js` and `src/lessons.js`.
 
-For another climbing game with an auction or teams (Run Fast 跑得快, Four-player Dou Dizhu, Guandan), start with `classify`, `beats`
+For another climbing game with an auction or teams (Run Fast 跑得快, four-player Fight the Landlord, Throwing Eggs), start with `classify`, `beats`
 and the auction in `src/rules/doudizhu.js`. The rank-count planner in `src/bots/plan.js` suits any game where suits don't matter. The
 climbing engine, the HUD and the table flow carry over. `shared/API.md` lists what the table, hand, shell and lesson engine give you.

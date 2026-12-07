@@ -9,7 +9,7 @@ import { handLevel } from './rules/levels.js';
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export const game = {
-  tagline: 'Throwing Eggs: two teams, two decks, wild hearts',
+  tagline: 'Two teams, two decks, wild hearts',
   cardSize: 'bridge',
   table: {
     count: 108, seats: 4, direction: 'ccw', palette: 'brocade', deckSpot: MIDDLE, fitPoints: guandanFit, reserve: 27, portraitPlayShare: 0.3,
@@ -45,7 +45,7 @@ export const game = {
   },
   lessons: () => import('./lessons.js'),
   rulesPage: () => ({
-    sub: 'Guandan 掼蛋 (“throwing eggs”), Pagat’s rules',
+    sub: 'Throwing Eggs (Guandan, 掼蛋), Pagat’s rules',
     body: [
       h('h3', {}, 'The aim'),
       'Two teams of two, partners sitting opposite. Each hand, be the first team to get both players out of cards, and climb the levels from 2 to A. Win a hand at your own A to win the match.',

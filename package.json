@@ -1,0 +1,30 @@
+{
+  "name": "card",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "workspaces": [
+    "shared",
+    "games/*"
+  ],
+  "scripts": {
+    "dev": "node shared/tools/dev.mjs",
+    "build": "node shared/tools/each.mjs build",
+    "test": "node --test \"shared/tests/**/*.test.mjs\" \"games/*/tests/**/*.test.mjs\"",
+    "deploy": "node shared/tools/deploy-all.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.2",
+    "vite": "^8.4.1",
+    "vite-plugin-singlefile": "^2.3.4",
+    "wrangler": "^4.170.0"
+  },
+  "overrides": {
+    "ws": "^8.23.1"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261201.1": true
+  }
+}

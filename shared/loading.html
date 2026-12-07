@@ -1,0 +1,66 @@
+<!--card:head-->
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#06190b" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <style>
+      :root {
+        --ink: #f3efe2; --dim: #b9c4b4; --night: #06190b; --green: #5cb947; --maize: #ffd23f; --accent: %ACCENT%; --panel: rgba(8, 22, 12, 0.88);
+        --safe-t: env(safe-area-inset-top, 0px); --safe-r: env(safe-area-inset-right, 0px);
+        --safe-b: env(safe-area-inset-bottom, 0px); --safe-l: env(safe-area-inset-left, 0px);
+        color-scheme: dark;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: var(--night); color: var(--ink);
+        font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Noto Sans CJK SC", sans-serif; overscroll-behavior: none;
+        -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+      body { position: fixed; inset: 0; height: 100dvh; touch-action: manipulation; }
+      #scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+      #labels, #ui { position: absolute; inset: 0; pointer-events: none; }
+      #ui > * { pointer-events: auto; }
+      a { color: var(--maize); }
+      .screen { position: absolute; inset: 0; display: grid; place-items: center; padding: calc(16px + var(--safe-t)) calc(16px + var(--safe-r)) calc(16px + var(--safe-b)) calc(16px + var(--safe-l)); overflow: auto; }
+      #loading { background: radial-gradient(ellipse at 50% 40%, #154f27 0%, #0b2f16 45%, var(--night) 100%); z-index: 20; transition: opacity .35s; }
+      #loading.gone { opacity: 0; pointer-events: none; }
+      .card { width: min(440px, 100%); background: var(--panel); border: 1px solid rgba(255, 210, 63, .25); border-radius: 16px; padding: 22px 22px 16px; text-align: center; box-shadow: 0 20px 60px rgba(0,0,0,.45); }
+      .logo { width: 64px; height: 64px; display: block; margin: 0 auto 8px; }
+      h1 { margin: 0; font-size: 28px; letter-spacing: .5px; color: var(--ink); }
+      h1 small { font-size: 18px; font-weight: 600; color: var(--dim); margin-left: 6px; }
+      .tag { margin: 4px 0 16px; color: var(--dim); }
+      .bar { height: 6px; background: rgba(255,255,255,.12); border-radius: 3px; overflow: hidden; }
+      .bar i { display: block; height: 100%; width: 8%; background: linear-gradient(90deg, var(--green), var(--maize)); transition: width .2s; }
+      #load-note { margin: 8px 0 14px; color: var(--dim); min-height: 1.4em; font-size: 13px; }
+      .links { display: flex; flex-wrap: wrap; gap: 6px 14px; justify-content: center; font-size: 13px; }
+      .links a { text-decoration: none; padding: 6px 2px; }
+      .links a:hover { text-decoration: underline; }
+      .ribbon { position: absolute; top: calc(var(--safe-t) + 26px); right: -46px; transform: rotate(45deg); background: #1f6b34; color: #fff; padding: 6px 56px; font-size: 12px; font-weight: 700; text-decoration: none; box-shadow: 0 2px 8px rgba(0,0,0,.4); border: 1px dashed rgba(255,255,255,.4); outline: 2px solid #1f6b34; z-index: 2; }
+      #version { position: absolute; font: 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: rgba(60, 50, 36, .6); z-index: 30; pointer-events: none; }
+      #version.top-left { left: calc(8px + var(--safe-l)); top: calc(8px + var(--safe-t)); }
+      #version.bottom-left { left: calc(8px + var(--safe-l)); bottom: calc(6px + var(--safe-b)); }
+      .btn { display: inline-block; border: 0; border-radius: 10px; padding: 11px 18px; min-height: 44px; font: 600 15px/1.2 inherit; background: var(--maize); color: #1b1600; cursor: pointer; text-decoration: none; }
+      .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+      .fail { max-width: 460px; }
+    </style>
+<!--card:body-->
+    <canvas id="scene" aria-label="The card table"></canvas>
+    <div id="labels"></div>
+    <div id="ui"></div>
+
+    <section id="loading" class="screen" aria-busy="true">
+      <a class="ribbon" href="%REPO_URL%" target="_blank" rel="noopener">Fork me on GitHub</a>
+      <div class="card">
+        <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="10" fill="#06190b" stroke="#5cb947" stroke-opacity=".35" /><path d="M4 60V4H22L32 18 42 4H60V60H48V16H36V36H28V16H16V60Z" fill="#5cb947" /><circle cx="40" cy="48" r="7" fill="#ffd23f" /></svg>
+        <h1>%TITLE%%CHINESE%</h1>
+        <p class="tag">%TAGLINE%</p>
+        <div class="bar" role="progressbar" aria-label="Loading"><i id="load-bar"></i></div>
+        <p id="load-note">Shuffling up…</p>
+        <nav class="links">
+          <a href="%REPO_URL%" target="_blank" rel="noopener">Fork me on GitHub</a>
+          <a href="https://maize.live" target="_blank" rel="noopener">More games on Maize.Live</a>
+          <a href="./%SINGLE_NAME%" download data-download>Download the offline version</a>
+        </nav>
+      </div>
+    </section>
+
+    <div id="version" class="%VERSION_CORNER%">v.%APP_VERSION%</div>
+    <div id="announce" class="sr" aria-live="polite"></div>
+    <noscript><div class="screen"><div class="card fail">%TITLE% needs JavaScript and WebGL 2 to run.</div></div></noscript>

@@ -1,0 +1,25 @@
+{
+  "name": "@card/bridge",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && vite build --mode single && node ../../shared/tools/check-budget.mjs && node ../../shared/tools/check-dist.mjs",
+    "test": "node --test \"tests/**/*.test.mjs\"",
+    "deploy": "node ../../shared/tools/predeploy.mjs && npm run build && wrangler deploy",
+    "sim": "node tools/sim.mjs",
+    "balance": "node tools/balance.mjs",
+    "play": "node ../../shared/tools/play/run.mjs",
+    "lessons": "node ../../shared/tools/play/lessons.mjs",
+    "viewports": "node ../../shared/tools/play/viewports.mjs",
+    "perf": "node ../../shared/tools/perf.mjs",
+    "loadtime": "node ../../shared/tools/loadtime.mjs",
+    "look": "node ../../shared/tools/play/look.mjs",
+    "reel": "node ../../shared/tools/play/reel.mjs"
+  },
+  "dependencies": {
+    "@card/shared": "*"
+  }
+}

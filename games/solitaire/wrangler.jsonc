@@ -1,0 +1,8 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "solitaire",
+  "compatibility_date": "2026-12-01",
+  "preview_urls": false,
+  // An assets-only Worker: Cloudflare serves dist/ from the edge, with no script on the request path
+  "assets": { "directory": "./dist", "not_found_handling": "none" }
+}

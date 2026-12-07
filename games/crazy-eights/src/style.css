@@ -1,0 +1,4 @@
+/* Crazy Eights: the suit an 8 named, large by the pile */
+.suit-sign { position: absolute; left: 0; top: 0; width: 48px; height: 48px; border-radius: 50%; background: rgba(255, 252, 244, .95); box-shadow: 0 3px 12px rgba(60, 40, 15, .35); display: grid; place-items: center; font-size: 34px; line-height: 1; color: #151515; z-index: 2; pointer-events: none; animation: pop .25s ease-out; }
+.suit-sign.s1, .suit-sign.s2 { color: #c8202f; }
+@keyframes pop { from { opacity: 0; } }

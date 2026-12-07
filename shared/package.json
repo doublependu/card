@@ -1,0 +1,16 @@
+{
+  "name": "@card/shared",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "description": "What every card game in this repo shares: the table, the cards, the hand, the shell, the rules kit, the robots' host, the lessons and the checks",
+  "exports": {
+    "./vite.js": "./vite.js",
+    "./tools/*": "./tools/*",
+    "./*": "./src/*"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  }
+}

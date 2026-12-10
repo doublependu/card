@@ -209,7 +209,7 @@ export class BigTwoGame extends Controller {
   async sweep(cards, duration = 0.3) {
     if (!cards.length) return;
     const poses = cards.map((c) => this.toPile(c));
-    await this.table.move(cards, poses, { duration: this.fast ? 0.05 : duration, stagger: 0.01, flip: 'down' });
+    await this.table.collect(cards, poses, { duration: this.fast ? 0.05 : duration, flip: 'down' });
   }
 
   // --- turns ---

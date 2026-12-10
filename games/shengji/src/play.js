@@ -292,22 +292,22 @@ export class ShengjiGame extends Controller {
   dealCard(seat, card) {
     const t = this.table;
     let p;
-    if (seat === 0) p = this.toHand([card], { stagger: 0, duration: 0.36 });
+    if (seat === 0) p = this.toHand([card], { stagger: 0, duration: 0.36, leave: true });
     else {
       const fan = t.fans.get(seat) ?? [];
       t.fans.set(seat, fan);
       fan.push(card);
-      p = t.deck.move(card, t.fanPose(seat, fan.length - 1, 25), { duration: 0.32, lift: 0.015, group: 'deal', spin: 0.6 });
+      p = t.deck.move(card, t.fanPose(seat, fan.length - 1, 25), { duration: 0.32, lift: 0.015, group: 'deal', spin: 1, leave: true });
     }
     this.inFlight.set(card, p);
     return p.then(() => this.inFlight.delete(card));
   }
 
   /** Cards into your hand, face up, flying from where they lie */
-  toHand(cards, { stagger = 0.05, duration = 0.32 } = {}) {
+  toHand(cards, { stagger = 0.05, duration = 0.32, leave = false } = {}) {
     const hand = this.table.hand;
     for (const c of cards) this.table.setFace(c, c % 54);
-    return hand.add(cards, { stagger, duration });
+    return hand.add(cards, { stagger, duration, leave });
   }
 
   /** After the last card: everyone may still declare, briefly */
@@ -741,7 +741,7 @@ export class ShengjiGame extends Controller {
     const team = teamOf(e.winner);
     const base = this.pileCount[team] ?? 0;
     this.pileCount[team] = base + cards.length;
-    await t.move(cards, (j) => this.pilePose(team, base + j), { duration: this.fast ? 0.05 : 0.32, flip: 'down', stagger: 0.01 });
+    await t.collect(cards, (j) => this.pilePose(team, base + j), { duration: this.fast ? 0.05 : 0.34, flip: 'down' });
     this.trickCards = [];
     this.updateHud();
   }

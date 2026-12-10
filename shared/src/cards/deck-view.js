@@ -10,6 +10,7 @@ import {
 import { cardGeometry, GRID } from './geometry.js';
 import { createCardMaterial, MARK } from './material.js';
 import { tween, ease } from '../render/anim.js';
+import { footprintsOverlap } from './choreo.js';
 import { CARD_W, CARD_H, BACK_LAYERS, FACES, deckOf, pileY } from '../table/layout.js';
 
 export { pileY, MARK };
@@ -22,6 +23,9 @@ const SCALE = new Vector3(1, 1, 1);
 const ZERO = new Vector3(0, 0, 0);
 const FLIP = new Quaternion().setFromEuler(new Euler(0, 0, Math.PI));
 const UP = new Vector3(0, 1, 0);
+const LEN = new Vector3();
+/** A card's turn about the vertical, from its rotation (its length's direction on the carpet) */
+const yawOf = (q) => { const z = LEN.set(0, 0, 1).applyQuaternion(q); return Math.atan2(z.x, z.z); };
 const POSE_KEYS = ['bend', 'axis', 'peel', 'scale', 'visible', 'layer', 'back', 'mark', 'glow', 'edge', 'dim'];
 
 /** A card lying flat, face up, turned `yaw` about the vertical */
@@ -191,9 +195,13 @@ export class DeckView {
    *
    * No part of the card goes lower than the line between its lowest points where it starts and where it ends, so a card turning over
    * on the carpet rolls on its edge as a real one does, rather than sinking a strip of itself into the carpet. The cards of a packet
-   * turning as one are raised alike, so they stay apart.
+   * turning as one are raised alike, so they stay apart. `leave`: it comes off the top of a pile (the deck, the stock), so while it's
+   * over where it started it goes no lower than it started (a card pitched from the deck would otherwise dip into it on its way down to
+   * the carpet), and it comes down to its path over the next 2 cm. `spin`: whole turns about the vertical on the way (rounded, so it
+   * starts and ends as it would without). `clear`: its lowest point also stays up to this much above that line, most at the middle of
+   * the way, so a card turning over as it crosses the table passes over the piles on it.
    */
-  move(i, to, { duration = 0.35, delay = 0, lift = 0.04, bendPeak = 0, easing = ease.inOut, group = 'cards', edgeGlow = 0, spin = 0 } = {}) {
+  move(i, to, { duration = 0.35, delay = 0, lift = 0.04, bendPeak = 0, easing = ease.inOut, group = 'cards', edgeGlow = 0, spin = 0, leave = false, clear = 0 } = {}) {
     const p = this.poses[i];
     const fromPos = p.pos.clone(), fromQuat = p.quat.clone(), fromBend = p.bend, fromScale = p.scale;
     const toPos = to.pos.clone(), toQuat = to.quat ? to.quat.clone() : fromQuat.clone();
@@ -203,6 +211,9 @@ export class DeckView {
     if (to.axis !== undefined) p.axis = to.axis;
     if (to.peel !== undefined) p.peel = to.peel;
     const lowTo = toPos.y - this.drop(toQuat, toScale, toBend, p.axis, p.peel);
+    const turns = Math.round(spin);
+    const fromYaw = yawOf(fromQuat);
+    let freed = null;
     const pos = new Vector3(), quat = new Quaternion(), turn = new Quaternion();
     const token = {};
     this.moving[i] = token;
@@ -212,11 +223,18 @@ export class DeckView {
       pos.lerpVectors(fromPos, toPos, k);
       pos.y += Math.sin(Math.PI * t) * lift;
       quat.slerpQuaternions(fromQuat, toQuat, k);
-      // Spin: turns about the vertical on the way, unwinding to nothing on arrival
-      if (spin) quat.premultiply(turn.setFromAxisAngle(UP, spin * Math.PI * 2 * (1 - k)));
+      // Spin: whole turns about the vertical on the way, unwinding to nothing on arrival
+      if (turns) quat.premultiply(turn.setFromAxisAngle(UP, turns * Math.PI * 2 * (1 - k)));
       const bend = fromBend + (toBend - fromBend) * k + Math.sin(Math.PI * t) * bendPeak;
       const scale = fromScale + (toScale - fromScale) * k;
-      const under = lowFrom + (lowTo - lowFrom) * k - (pos.y - this.drop(quat, scale, bend, p.axis, p.peel));
+      const low = pos.y - this.drop(quat, scale, bend, p.axis, p.peel);
+      let under = lowFrom + (lowTo - lowFrom) * k + clear * Math.sin(Math.PI * t) - low;
+      if (leave && t < 1) {
+        const d = Math.hypot(pos.x - fromPos.x, pos.z - fromPos.z);
+        if (freed === null && !footprintsOverlap(pos.x, pos.z, yawOf(quat), scale, fromPos.x, fromPos.z, fromYaw, fromScale, 0.002)) freed = d;
+        const hold = freed === null ? 1 : 1 - Math.min(1, (d - freed) / 0.02);
+        under = Math.max(under, (lowFrom - low) * hold * hold * (3 - 2 * hold));
+      }
       if (under > 0) pos.y += under;
       this.inMove = true;
       this.set(i, { pos, quat, bend, scale: to.scale !== undefined ? scale : undefined, edge: edgeGlow ? Math.sin(Math.PI * t) * edgeGlow : p.edge });

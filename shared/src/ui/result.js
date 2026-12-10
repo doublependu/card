@@ -13,8 +13,12 @@ export function showResult(app, r) {
     const done = (what) => {
       window.removeEventListener('keydown', key);
       card.remove();
+      if (app.closeResult === close) app.closeResult = null;
       resolve(what);
     };
+    // A room takes the card away when the next hand starts
+    const close = () => done('hidden');
+    app.closeResult = close;
     const key = (e) => {
       if (e.target?.closest?.('input, textarea')) return;
       if (e.key === 'Enter' || e.key === ' ' || e.key.toLowerCase() === 'n') { e.preventDefault(); done('next'); }

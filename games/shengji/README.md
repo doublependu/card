@@ -1,7 +1,10 @@
 # Tractor
 
-Shengji (升级): four players in partnerships with two packs and four jokers, trumps declared during the deal, an 8-card
-kitty, pairs, tractors and throws, and points (5s, 10s and kings) that move your team up the levels from 2 to past A. You sit South
+Also called Tuolaji (拖拉机), Shengji (升级) and 80 Points (八十分): all three name this two-deck game, and Shengji also names the whole
+family of games like it.
+
+Four players in two partnerships play with two packs and four jokers. Trumps are declared during the deal, there's an 8-card
+kitty, there are pairs, tractors and throws, and points (5s, 10s and kings) move your team up the levels from 2 to past A. You sit South
 with a robot partner against two robots. Nine lessons with Pip cover the point cards, the trump order, declaring, the kitty,
 following, pairs and tractors, throws, scoring, and the kitty bonus on the last trick.
 

@@ -493,7 +493,7 @@ export class BridgeGame extends Controller {
         t.glow([]);
         const side = sideOf(e.winner);
         const n = this.rowCount(this.state, side, this.state.tricks.length - 1);
-        await t.move(cards, (j) => this.rowPose(side, n, j), { duration: this.fast ? 0.05 : 0.3, flip: 'down' });
+        await t.collect(cards, (j) => this.rowPose(side, n, j), { duration: this.fast ? 0.05 : 0.32, flip: 'down' });
         this.updateHud();
       } else if (e.type === 'claim') {
         const by = this.name(e.seat);

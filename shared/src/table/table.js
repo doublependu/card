@@ -13,21 +13,27 @@ import { Vector3, Quaternion, MathUtils } from 'three';
 import { CardAtlas } from '../cards/atlas.js';
 import { DeckView, faceDown, faceUp } from '../cards/deck-view.js';
 import { shuffleShow, SHUFFLE_GROUP, SHOWS } from '../cards/shuffle.js';
-import { stageFrame } from '../cards/choreo.js';
+import { stageFrame, Layers } from '../cards/choreo.js';
 import { Trails } from '../cards/trails.js';
 import { Sparks } from '../cards/sparks.js';
 import { buildCarpet } from './carpet.js';
 import { Pillows } from './pillows.js';
 import { Blobs } from './blobs.js';
 import { addLights } from '../render/lights.js';
-import { FELT_Y, CARD_W, CARD_H, Seating, pileY, RING, backLayerOf } from './layout.js';
-import { finish, resume, ease } from '../render/anim.js';
+import { FELT_Y, CARD_W, CARD_H, CARD_T, Seating, pileY, RING, backLayerOf } from './layout.js';
+import { finish, resume, ease, tween } from '../render/anim.js';
 import { Hand } from '../hand/hand.js';
 import { Plates } from '../ui/plates.js';
 import { loadSettings } from '../save.js';
 
 const v3 = (x, y, z) => new Vector3(x, y, z);
 const tmp = new Vector3();
+const UP_V = new Vector3(0, 1, 0);
+const LEN = new Vector3();
+/** A card's turn about the vertical (its length's direction on the carpet) */
+const yawOf = (q) => { const z = LEN.set(0, 0, 1).applyQuaternion(q); return Math.atan2(z.x, z.z); };
+const span01 = (t, a, b) => Math.min(1, Math.max(0, (t - a) / (b - a)));
+const smoothstep = (t) => t * t * (3 - 2 * t);
 
 export class Table {
   /**
@@ -49,7 +55,9 @@ export class Table {
     this.carpet = buildCarpet(quality);
     this.ring = options.ring ?? RING;
     this.bandFn = options.band ?? null;
-    this.pillows = new Pillows(stage, quality, { places: options.seats ?? 4, palette: options.palette ?? 'poker', ring: this.ring, closed: options.closed ?? false });
+    // Called when the table shows something new (a deal, a play, a turn-over or a glow done): Pip looks for his spot again
+    this.cardsChanged = new Set();
+    this.pillows = new Pillows(stage, quality, { places: options.seats ?? 4, palette: options.palette ?? 'poker', ring: this.ring, closed: options.closed ?? false, at: options.seatAt ? atPlaces(options.seats ?? 4, options.seatAt) : null });
     this.lights = addLights(stage, quality);
     stage.scene.add(this.carpet.mesh, this.pillows.group, this.deck.mesh);
     if (quality.shadows === 0) {
@@ -66,7 +74,7 @@ export class Table {
     }
     this.sound = options.sound ?? (() => {});
     this.deckSpot = options.deckSpot ?? { x: 0, z: 0 };
-    this.seating = new Seating(Math.max(1, options.seats ?? 4), { direction: options.direction ?? 'cw', ring: this.ring });
+    this.seating = new Seating(Math.max(1, options.seats ?? 4), { direction: options.direction ?? 'cw', ring: this.ring, at: options.seatAt ?? null });
     this.hand = new Hand(stage, this.deck, options.uiRoot, { columns: options.columns, sortKeys: options.sortKeys, columnKey: options.columnKey });
     this.plates = new Plates(options.labelsRoot, stage, this.seating, { hand: this.hand, ui: options.uiRoot });
     // The camera frames the table above your hand: size the band for a typical hand from the start, and refit if it moves (a hand
@@ -81,6 +89,7 @@ export class Table {
       this.lastBand = top;
     };
     this.fans = new Map(); // seat → cards held face down there
+    this.handSeat = 0; // the seat whose cards go to your hand (-1: none, watching a room)
     this.handCount = 0;
     this.shuffling = false;
     this.pitch = options.pitch ?? ((aspect) => MathUtils.degToRad(MathUtils.lerp(54, 66, MathUtils.clamp((1.25 - aspect) / 0.75, 0, 1))));
@@ -88,14 +97,19 @@ export class Table {
     this.reset();
   }
 
-  /** A different number of seats (Crazy Eights' 2-5 players): the plates, the pillows and the camera follow */
-  setSeats(n, { direction = this.seating.direction } = {}) {
+  /**
+   * A different number of seats (Crazy Eights' 2-5 players), or another seat at the bottom (in a room, yours): the plates, the pillows and
+   * the camera follow. `hand`: the seat whose cards go to your hand (-1 for a page watching a room, whose seats all hold fans).
+   */
+  setSeats(n, { direction = this.seating.direction, me = this.seating.me, hand = me } = {}) {
     this.plates.hideAll();
     this.seating.n = n;
     this.seating.direction = direction;
+    this.seating.me = me;
+    this.handSeat = hand;
     this.plates.els.forEach((el) => el.remove());
     this.plates = new Plates(this.options.labelsRoot, this.stage, this.seating, { hand: this.hand, ui: this.options.uiRoot });
-    if (this.pillows.places !== n) this.rebuildPillows(n);
+    if (this.pillows.places !== n || (this.seating.at && JSON.stringify(this.pillows.at) !== JSON.stringify(this.seating.ringPlaces()))) this.rebuildPillows(n);
     this.applyLayout();
   }
 
@@ -105,7 +119,7 @@ export class Table {
     this.stage.scene.remove(old.group);
     old.group.traverse((o) => { o.geometry?.dispose(); });
     old.meshes?.[0]?.material?.dispose?.();
-    this.pillows = new Pillows(this.stage, this.quality, { places: n, palette: this.options.palette ?? 'poker', ring: this.ring, closed: old.closed && n === 0 });
+    this.pillows = new Pillows(this.stage, this.quality, { places: n, palette: this.options.palette ?? 'poker', ring: this.ring, closed: old.closed && n === 0, at: this.seating.ringPlaces() });
     this.stage.scene.add(this.pillows.group);
     if (this.blobs) {
       this.blobs.pillows = this.pillows;
@@ -178,7 +192,7 @@ export class Table {
     const spot = this.options.deckSpot;
     if (spot) pts.push(v3(spot.x - CARD_W, FELT_Y, spot.z), v3(-spot.x + CARD_W, FELT_Y, spot.z));
     for (let s = 0; s < this.seating.n; s++) {
-      if (s === this.seating.me) { const p = this.playSpot(s); pts.push(v3(p.x, FELT_Y, p.z + CARD_H * 0.6)); continue; }
+      if (s === this.seating.me && s === this.handSeat) { const p = this.playSpot(s); pts.push(v3(p.x, FELT_Y, p.z + CARD_H * 0.6)); continue; }
       if (portrait) {
         const p = this.playSpot(s);
         pts.push(v3(p.x, FELT_Y, p.z));
@@ -263,6 +277,36 @@ export class Table {
       this.deck.set(i, { ...this.stackPose(on ? n++ : 0), layer: backLayerOf(i), glow: 0, edge: 0, dim: 0, mark: 0, visible: on });
     }
     this.stage.shadowsDirty = true;
+    this.changed();
+  }
+
+  /**
+   * Two cards change places, unseen: a stand-in (a hidden card a page knows by another card's id) and the card now named. Both lie face
+   * down where this page can't tell one card from another, so each instance takes the other's pose, and the fans and your hand swap ids.
+   */
+  swapCards(a, b) {
+    if (a === b) return;
+    const deck = this.deck;
+    const grab = (i) => {
+      const p = deck.pose(i);
+      const out = { pos: p.pos.clone(), quat: p.quat.clone() };
+      for (const k of ['bend', 'axis', 'peel', 'scale', 'visible', 'layer', 'mark', 'glow', 'edge', 'dim']) out[k] = p[k];
+      // Each keeps its own back (stand-ins come from the same pack, so it looks the same)
+      if (out.layer >= 54) delete out.layer;
+      return out;
+    };
+    const pa = grab(a), pb = grab(b);
+    deck.stop(a);
+    deck.stop(b);
+    deck.set(a, pb);
+    deck.set(b, pa);
+    for (const fan of this.fans.values()) for (let k = 0; k < fan.length; k++) fan[k] = fan[k] === a ? b : fan[k] === b ? a : fan[k];
+    this.hand.swapIds?.(a, b);
+  }
+
+  /** The table shows something new */
+  changed() {
+    this.cardsChanged?.forEach((fn) => fn());
   }
 
   /** Shows a card's face (0-53) on its instance, or its back for null */
@@ -311,52 +355,62 @@ export class Table {
   }
 
   /**
-   * Deals cards to seats: `order` is [[seat, card], …] in dealing order. Your cards fly into your hand (face shown), the others' to
-   * their fans. Low over the carpet, about `gap` seconds apart. faces: card → face for your cards (offline, all known).
+   * Deals cards to seats: `order` is [[seat, card], …] in dealing order, off the top of the deck. Your cards fly into your hand (face
+   * shown), the others' to their fans. Low over the carpet, about `gap` seconds apart, each leaving the deck in its turn and staying
+   * above it until it's clear (deck.move's `leave`), with a whole turn of spin. faces: card → face for your cards (offline, all known).
    */
   async deal(order, { gap = 0.05, mine = null } = {}) {
-    const me = this.seating.me;
+    const me = this.handSeat;
     const myCards = order.filter(([s]) => s === me).map(([, c]) => c);
+    const myDelays = [];
+    order.forEach(([s], k) => { if (s === me) myDelays.push(k * gap); });
     const flights = [];
     let k = 0;
     this.trails?.set(true, { width: 0.005 });
-    const counts = new Map();
-    for (const [seat] of order) counts.set(seat, (counts.get(seat) ?? 0) + 1);
+    const counts = new Map(), before = new Map();
+    for (const [seat] of order) { counts.set(seat, (counts.get(seat) ?? 0) + 1); before.set(seat, this.fans.get(seat)?.length ?? 0); }
     const placed = new Map();
     for (const [seat, card] of order) {
       const delay = k++ * gap;
       if (seat === me) continue;
-      const n = placed.get(seat) ?? (this.fans.get(seat)?.length ?? 0);
+      const n = placed.get(seat) ?? before.get(seat);
       placed.set(seat, n + 1);
-      const total = (this.fans.get(seat)?.length ?? 0) + counts.get(seat);
+      // Where it lies once the whole deal is in, so the fan needn't move when it's done
+      const total = before.get(seat) + counts.get(seat);
       if (!this.fans.has(seat)) this.fans.set(seat, []);
       this.fans.get(seat).push(card);
-      flights.push(this.deck.move(card, this.fanPose(seat, n, total), { duration: 0.32, delay, lift: 0.015, easing: ease.out, group: 'deal', spin: 0.6 }));
+      flights.push(this.deck.move(card, this.fanPose(seat, n, total), { duration: 0.32, delay, lift: 0.015, easing: ease.out, group: 'deal', spin: 1, leave: true }));
     }
     if (myCards.length) {
       for (const c of myCards) this.deck.setFace(c, mine ? mine(c) : c % 54);
-      const myGap = (order.length * gap) / Math.max(1, myCards.length);
-      flights.push(this.hand.add(myCards, { stagger: myGap, duration: 0.36 }));
+      flights.push(this.hand.add(myCards, { delays: myDelays, duration: 0.36, leave: true }));
     }
-    let n = 0;
-    for (const seat of this.fans.keys()) for (const _ of this.fans.get(seat)) n++;
+    // Your hand has its new shape now (the cards are on their way to it): Pip moves off it before they land
+    this.changed();
     await Promise.all(flights);
     this.trails?.set(false);
     for (const seat of this.fans.keys()) this.layFan(seat, { snap: true });
+    this.changed();
   }
 
-  /** Lays a seat's fan again for the cards it holds now (after cards leave or arrive) */
-  layFan(seat, { snap = false } = {}) {
+  /**
+   * Lays a seat's fan again for the cards it holds now (after cards leave or arrive). They slide flat, each at its height in the fan, so
+   * none rises through the cards above it (`lift` raises them all alike when nothing lies on the fan).
+   */
+  layFan(seat, { snap = false, lift = 0 } = {}) {
     const cards = this.fans.get(seat) ?? [];
     return Promise.all(cards.map((c, k) => (snap ? Promise.resolve(this.deck.set(c, this.fanPose(seat, k, cards.length)))
-      : this.deck.move(c, this.fanPose(seat, k, cards.length), { duration: 0.22, lift: 0.005, group: 'cards' }))));
+      : this.deck.move(c, this.fanPose(seat, k, cards.length), { duration: 0.22, lift, group: 'cards' }))));
   }
 
   /** Gives a seat cards into its fan (drawn from the stock) or your hand, flying from where they are */
   async give(seat, cards, { face = (c) => c % 54, stagger = 0.08 } = {}) {
-    if (seat === this.seating.me) {
+    if (seat === this.handSeat) {
       for (const c of cards) this.deck.setFace(c, face(c));
-      await this.hand.add(cards, { stagger });
+      const flight = this.hand.add(cards, { stagger });
+      this.changed();
+      await flight;
+      this.changed();
       return;
     }
     const fan = this.fans.get(seat) ?? [];
@@ -365,6 +419,7 @@ export class Table {
     fan.push(...cards);
     await Promise.all(cards.map((c, k) => this.deck.move(c, this.fanPose(seat, before + k, fan.length), { duration: 0.32, delay: k * stagger, lift: 0.02, group: 'cards' })));
     await this.layFan(seat);
+    this.changed();
   }
 
   /**
@@ -372,19 +427,176 @@ export class Table {
    * on the way. Resolves on arrival.
    */
   async play(seat, cards, poses, { face = (c) => c % 54, duration = 0.34, stagger = 0.04, lift = 0.05 } = {}) {
-    const me = seat === this.seating.me;
+    const me = seat === this.handSeat;
     if (me) this.hand.remove(cards);
     else {
       const fan = this.fans.get(seat) ?? [];
+      this.fromTop(fan, cards);
       this.fans.set(seat, fan.filter((c) => !cards.includes(c)));
     }
     for (const c of cards) this.deck.setFace(c, face(c));
     const list = typeof poses === 'function' ? cards.map((_, k) => poses(k, cards.length)) : poses;
     this.sound('play');
-    const moves = cards.map((c, k) => this.deck.move(c, list[k], { duration, delay: k * stagger, lift, easing: ease.out, group: 'cards' }));
+    // From a fan, several cards leave as one packet; a single card comes off the fan's top and stays above it until it's clear
+    const moves = !me && cards.length > 1 ? [this.playPacket(cards, list, { duration, lift })]
+      : cards.map((c, k) => this.deck.move(c, list[k], { duration, delay: k * stagger, lift, easing: ease.out, group: 'cards', leave: !me, clear: 0.012 }));
     if (!me) moves.push(this.layFan(seat));
     await Promise.all(moves);
     this.stage.shadowsDirty = true;
+    this.changed();
+  }
+
+  /**
+   * Cards from the top of a fan to poses, as a real hand plays them: the packet lifts off (all alike) and heads that way, turns over in
+   * the air as one block, and spreads into the poses, each card staying above the ones it lay on while they overlap (spreadFlat). Each
+   * card that left the fan higher lands lower, as a packet turned over does.
+   */
+  async playPacket(cards, list, { duration = 0.34, lift = 0.05, group = 'cards' } = {}) {
+    const deck = this.deck;
+    const start = cards.map((c) => deck.pose(c).pos.clone());
+    const mean = (ps) => ps.reduce((m, p) => m.add(p), v3(0, 0, 0)).multiplyScalar(1 / ps.length);
+    const c0 = mean(start), c1 = mean(list.map((p) => p.pos));
+    const step = v3((c1.x - c0.x) * 0.35, lift, (c1.z - c0.z) * 0.35);
+    for (const c of cards) deck.set(c, { bend: 0, peel: 0 });
+    await tween(duration * 0.35, (k) => cards.forEach((c, j) => deck.set(c, { pos: tmp.copy(start[j]).addScaledVector(step, k) })), { easing: ease.out, group });
+    const axis = v3(c1.z - c0.z, 0, -(c1.x - c0.x));
+    if (axis.lengthSq() < 1e-8) axis.set(1, 0, 0);
+    await this.turnBlock(cards, { pivot: mean(cards.map((c) => deck.pose(c).pos.clone())), axis: axis.normalize(), duration: duration * 0.4, group });
+    await this.spreadFlat(cards.map((c, j) => ({ i: c, to: list[j] })), { duration: duration * 0.7, group });
+  }
+
+  /**
+   * Moves cards lying on the table into a pile somewhere else as one block, so none passes through another (a trick to its winner,
+   * plays cleared away, the discards turned into a new stock): each rises straight up to a height of its own, above every card lying
+   * near where they are and where they go (in the order they lay); they slide together into a squared block over where they're going;
+   * the block turns over as one when `flip` is 'down' and they're face up; and they settle into `poses` (an array, or (k, count) →
+   * pose), lowest first in the block's order. If they all show the same back, cards[k] then ends in the k-th pose (they look alike);
+   * otherwise which card ends where is the block's business, so use it for piles of backs.
+   */
+  async collect(cards, poses, { duration = 0.4, flip = null, group = 'cards' } = {}) {
+    if (!cards.length) return;
+    const list = typeof poses === 'function' ? cards.map((_, k) => poses(k, cards.length)) : poses;
+    const deck = this.deck;
+    const moving = new Set(cards);
+    for (const c of cards) deck.set(c, { bend: 0, peel: 0, glow: 0 });
+    const at = cards.map((c) => { const p = deck.pose(c); return { c, pos: p.pos.clone(), quat: p.quat.clone(), scale: p.scale ?? 1, up: UP_V.clone().applyQuaternion(p.quat).y > 0 }; });
+    const targets = list.slice().sort((a, b) => a.pos.y - b.pos.y);
+    const cx = targets.reduce((s, t) => s + t.pos.x, 0) / targets.length, cz = targets.reduce((s, t) => s + t.pos.z, 0) / targets.length;
+    // Clear of every other card on the carpet near the way (a box round where they are and where they go)
+    const xs = [...at.map((a) => a.pos.x), cx], zs = [...at.map((a) => a.pos.z), cz];
+    const box = { x0: Math.min(...xs) - CARD_H, x1: Math.max(...xs) + CARD_H, z0: Math.min(...zs) - CARD_H, z1: Math.max(...zs) + CARD_H };
+    let high = Math.max(...at.map((a) => a.pos.y), targets[0].pos.y);
+    for (let i = 0; i < deck.count; i++) {
+      const p = deck.pose(i);
+      if (moving.has(i) || !p.visible || p.pos.y > FELT_Y + 0.12) continue;
+      if (p.pos.x >= box.x0 && p.pos.x <= box.x1 && p.pos.z >= box.z0 && p.pos.z <= box.z1) high = Math.max(high, p.pos.y);
+    }
+    const up = at.filter((a) => a.up).length * 2 > at.length;
+    const block = at.slice().sort((a, b) => a.pos.y - b.pos.y);
+    const base = high + 0.003;
+    const q = new Quaternion(), flat = up ? faceUp(0) : faceDown(0);
+    // 1. Up to their heights, then across into a block over the pile
+    await tween(duration * 0.6, (k, t) => {
+      const rise = smoothstep(span01(t, 0, 0.35)), across = smoothstep(span01(t, 0.25, 1));
+      block.forEach((a, j) => {
+        const y = MathUtils.lerp(a.pos.y, base + j * CARD_T, rise);
+        q.slerpQuaternions(a.quat, flat, across);
+        deck.set(a.c, { pos: tmp.set(MathUtils.lerp(a.pos.x, cx, across), y, MathUtils.lerp(a.pos.z, cz, across)), quat: q, scale: MathUtils.lerp(a.scale, 1, across) });
+      });
+    }, { easing: ease.linear, group });
+    // 2. Over as one block (the bottom card ends on top), then showing backs
+    let order = block.map((a) => a.c);
+    if (flip === 'down' && up) {
+      await this.turnBlock(order, { pivot: v3(cx, base + (order.length * CARD_T) / 2, cz), axis: v3(0, 0, 1), duration: duration * 0.4, lift: 0.004, group });
+      order = order.slice().reverse();
+    }
+    if (flip === 'down') for (const c of cards) deck.setFace(c, null);
+    // 3. Down into the poses: the k-th card of the block from the bottom into the k-th lowest pose
+    const from = order.map((c) => { const p = deck.pose(c); return { c, pos: p.pos.clone(), quat: p.quat.clone() }; });
+    await tween(duration * 0.5, (k) => {
+      from.forEach((f, j) => {
+        const to = targets[j];
+        q.slerpQuaternions(f.quat, to.quat ?? f.quat, k);
+        deck.set(f.c, { pos: tmp.lerpVectors(f.pos, to.pos, k), quat: q, scale: MathUtils.lerp(1, to.scale ?? 1, k) });
+      });
+    }, { easing: ease.inOut, group });
+    // Cards that show the same back look the same: each then takes its own pose (cards[k] into the k-th pose given), so a game drawing
+    // from the pile moves the card it means from where it lies
+    if (new Set(cards.map((c) => deck.pose(c).layer)).size === 1) {
+      cards.forEach((c, k) => deck.set(c, list[k]));
+      deck.onSwap?.(...cards);
+    }
+    this.stage.shadowsDirty = true;
+    this.changed();
+  }
+
+  /**
+   * Turns cards over as one rigid block: half a turn about the line through `pivot` along `axis` (the right-hand rule picks the way),
+   * raised `lift` at the middle and never lower than it started, unbent. A block can't pass through itself, so its cards stay apart.
+   */
+  turnBlock(ids, { pivot, axis, angle = Math.PI, duration = 0.3, lift = 0, group = 'cards' }) {
+    const start = ids.map((i) => { const p = this.deck.pose(i); return { i, pos: p.pos.clone(), quat: p.quat.clone(), scale: p.scale }; });
+    const lowest = (list) => Math.min(...list.map((c) => c.pos.y - this.deck.drop(c.quat, c.scale, 0, 0, 0)));
+    const low0 = lowest(start);
+    const turn = new Quaternion();
+    const now = start.map((c) => ({ ...c, pos: new Vector3(), quat: new Quaternion() }));
+    for (const c of start) this.deck.set(c.i, { bend: 0, peel: 0 });
+    return tween(duration, (k, t) => {
+      turn.setFromAxisAngle(axis, angle * k);
+      now.forEach((c, n) => {
+        c.pos.copy(start[n].pos).sub(pivot).applyQuaternion(turn).add(pivot);
+        c.quat.copy(start[n].quat).premultiply(turn);
+      });
+      const raise = Math.max(0, low0 - lowest(now)) + Math.sin(Math.PI * t) * lift;
+      for (const c of now) this.deck.set(c.i, { pos: tmp.copy(c.pos).setY(c.pos.y + raise), quat: c.quat });
+    }, { group });
+  }
+
+  /**
+   * Slides lying cards to where they lie next (`items`: { i, to: { pos, quat, scale } }, every pose flat), each staying above the ones
+   * it started above for as long as they overlap (choreo.js's Layers), so none slides through another; they settle to their heights as
+   * they come clear.
+   */
+  spreadFlat(items, { duration = 0.28, group = 'cards' } = {}) {
+    const from = items.map(({ i, to }) => { const p = this.deck.pose(i); return { i, to, pos: p.pos.clone(), quat: p.quat.clone(), scale: p.scale }; });
+    const layers = new Layers([...from].sort((a, b) => a.pos.y - b.pos.y).map((c) => c.i));
+    const rank = new Map(layers.order.map((i, k) => [i, k]));
+    const cards = new Map();
+    return tween(duration, (k) => {
+      for (const c of from) {
+        const toScale = c.to.scale ?? c.scale;
+        const q = (cards.get(c.i)?.quat ?? new Quaternion()).slerpQuaternions(c.quat, c.to.quat, k);
+        cards.set(c.i, { x: c.pos.x + (c.to.pos.x - c.pos.x) * k, z: c.pos.z + (c.to.pos.z - c.pos.z) * k, yaw: yawOf(q), scale: c.scale + (toScale - c.scale) * k, y: c.pos.y + (c.to.pos.y - c.pos.y) * k, rank: rank.get(c.i), quat: q });
+      }
+      layers.resolve(cards);
+      for (const [i, c] of cards) this.deck.set(i, { pos: tmp.set(c.x, c.y, c.z), quat: c.quat, scale: c.scale });
+    }, { easing: ease.out, group });
+  }
+
+  /**
+   * Cards about to leave a fan (face down, each lying on the one before) come off its top: a card lower down changes places with the
+   * topmost card still staying that shows the same thing (the same back), which looks the same, so it never comes out through the cards
+   * above it.
+   * `fan`: the seat's cards, bottom first (changed in place).
+   */
+  fromTop(fan, leaving) {
+    const going = new Set(leaving);
+    for (const c of leaving) {
+      const k = fan.indexOf(c);
+      if (k < 0) continue;
+      const layer = this.deck.pose(c).layer;
+      let top = -1;
+      for (let j = fan.length - 1; j > k; j--) if (!going.has(fan[j]) && this.deck.pose(fan[j]).layer === layer) { top = j; break; }
+      if (top < 0) continue;
+      const other = fan[top];
+      const a = this.deck.pose(c), b = this.deck.pose(other);
+      const pa = { pos: a.pos.clone(), quat: a.quat.clone(), scale: a.scale }, pb = { pos: b.pos.clone(), quat: b.quat.clone(), scale: b.scale };
+      this.deck.set(c, pb);
+      this.deck.set(other, pa);
+      this.deck.onSwap?.(c, other); // (a hook for the tests' crossing checker: the cards jumped, they didn't pass)
+      fan[k] = other;
+      fan[top] = c;
+    }
   }
 
   /** Moves cards (already on the table) to poses: e.g. a trick sliding to its winner */
@@ -393,6 +605,7 @@ export class Table {
     if (flip === 'down') for (const c of cards) this.deck.setFace(c, null);
     await Promise.all(cards.map((c, k) => this.deck.move(c, list[k], { duration, delay: k * stagger, lift, group: 'cards' })));
     this.stage.shadowsDirty = true;
+    this.changed();
   }
 
   /** Glows table cards (hint, the play to beat); [] clears those given before */
@@ -400,6 +613,7 @@ export class Table {
     for (const c of this.glowing ?? []) if (!this.hand.cards.includes(c)) this.deck.set(c, { glow: 0 });
     this.glowing = cards.slice();
     for (const c of cards) this.deck.set(c, { glow: amount });
+    this.changed();
   }
 
   // --- the screen ---
@@ -437,6 +651,12 @@ export class Table {
     }
     return best;
   }
+}
+
+/** The ring places of n seats placed by a game's seatAt (before the table's Seating exists) */
+function atPlaces(n, at) {
+  const seating = { n, me: 0, direction: 'cw' };
+  return Array.from({ length: n }, (_, s) => (((at(s, seating) % 1) + 1) % 1));
 }
 
 export { v3, faceUp, faceDown, pileY, Quaternion };

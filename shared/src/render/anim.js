@@ -52,6 +52,8 @@ export function resume(group) {
 }
 
 export const isSkipping = (group) => skipping.has(group);
+/** Whether a group is being skipped (a show can then go straight to its end) */
+export const skipped = isSkipping;
 
 export const running = () => active.size > 0;
 

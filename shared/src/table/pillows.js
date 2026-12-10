@@ -269,19 +269,30 @@ const SIZES = [
  * `seat`: the visual place a floor cushion marks. `closedOnly`: shown only when the ring closes. Angles are ring parameters (0-1,
  * clockwise from your seat), as placeSpot takes them.
  */
-export function arrangement({ places = 4, ring = RING, low = false, palette = 'poker' } = {}) {
+export function arrangement({ places = 4, ring = RING, low = false, palette = 'poker', seatTs = null } = {}) {
   const rand = rng(1717 + places);
   const jitter = (k) => (rand() - 0.5) * 2 * k;
   const at = (t, out) => placeSpot(((t % 1) + 1) % 1, 1, -out, 0, ring);
   const items = [];
   for (let place = 0; place < places; place++) {
-    const s = at(place / places + jitter(0.005), 0.29 + jitter(0.02));
-    items.push({ kind: 0, seat: place, closedOnly: place === 0, ...s, yaw: s.facing + jitter(0.12), scale: 1 + jitter(0.05), lean: 0 });
+    // Seats a game places itself (seatTs, by seat): the cushion nearest the camera is left out unless the ring closes
+    const t = seatTs ? seatTs[place] : place / places;
+    const near = seatTs ? Math.min(t, 1 - t) < 0.06 : place === 0;
+    const s = at(t + jitter(0.005), 0.29 + jitter(0.02));
+    items.push({ kind: 0, seat: place, closedOnly: near, ...s, yaw: s.facing + jitter(0.12), scale: 1 + jitter(0.05), lean: 0 });
   }
   // Clusters in the gaps between seats, about one per 60° (a closed ring with no seats: eight, at the compass and corner points)
   const clusters = [];
   if (places === 0) {
     for (let k = 0; k < 8; k++) clusters.push({ t: k / 8, type: k % 2 ? 'corner' : 'side' });
+  } else if (seatTs) {
+    // In each gap between seats placed by the game, one cluster per 60° of it
+    const ts = seatTs.slice().sort((a, b) => a - b);
+    ts.forEach((t, k) => {
+      const next = k + 1 < ts.length ? ts[k + 1] : ts[0] + 1;
+      const per = Math.max(0, Math.round(((next - t) * 360) / 60) - 1);
+      for (let j = 0; j < per; j++) clusters.push({ t: (t + ((next - t) * (j + 1)) / (per + 1)) % 1 });
+    });
   } else {
     const per = Math.max(1, Math.round(360 / places / 60));
     for (let place = 0; place < places; place++) {
@@ -332,7 +343,7 @@ export class Pillows {
    * places: seats round the ring, 0-5 (visual places, 0 = yours); palette: a name in PALETTES; ring: the seats' ring (layout.js);
    * closed: start closed (with places 0, a closed ring and no seats); seating: a Seating, if colour() is given seats rather than places
    */
-  constructor(stage, quality, { places = 4, palette = 'poker', ring = RING, closed = false, seating = null } = {}) {
+  constructor(stage, quality, { places = 4, palette = 'poker', ring = RING, closed = false, seating = null, at = null } = {}) {
     this.stage = stage;
     this.quality = quality;
     this.places = places;
@@ -340,7 +351,8 @@ export class Pillows {
     this.seating = seating;
     const low = quality.pillows !== 'full';
     const n = low ? 7 : 13;
-    this.items = arrangement({ places, ring, low, palette: this.palette });
+    this.at = at;
+    this.items = arrangement({ places, ring, low, palette: this.palette, seatTs: at });
     this.closed = !!closed || places === 0;
     this.colors = {};
     const geos = [

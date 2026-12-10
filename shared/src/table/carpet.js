@@ -157,6 +157,9 @@ export function buildCarpet(quality) {
   const mesh = new Mesh(geometry, material);
   mesh.position.y = FELT_Y;
   mesh.receiveShadow = quality.shadows > 0;
+  // On Low, first of all, so the blobs (render order -1) draw on it and everything else on them. Elsewhere the carpet keeps its place,
+  // drawn after what stands on it so its costlier shading is skipped where it's hidden.
+  if (!quality.shadows) mesh.renderOrder = -2;
   mesh.name = 'carpet';
   return {
     mesh,

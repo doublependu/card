@@ -75,9 +75,10 @@ export class Hand {
 
   /**
    * Adds cards flying from where they are now (the deck view's poses) into their places. Resolves when they've landed.
-   * `stagger`: seconds between cards; `duration` each flight.
+   * `stagger`: seconds between cards; `delays`: each card's own instead (the deal: each leaves the deck when its turn comes, so it never
+   * leaves from under a card still there); `duration` each flight; `leave`: they come off the top of a pile (deck.move).
    */
-  async add(cards, { stagger = 0.04, duration = 0.32, sort = true } = {}) {
+  async add(cards, { stagger = 0.04, delays = null, duration = 0.32, sort = true, leave = false } = {}) {
     this.cards.push(...cards);
     // Flying before the relayout, so the new cards aren't snapped to their slots first: they fly in from where they are
     for (const c of cards) this.flying.add(c);
@@ -86,7 +87,7 @@ export class Hand {
     const flights = cards.map((c, k) => {
       const slot = this.slotOf(c);
       const pose = this.pose3d(slot, this.depthIndex(c));
-      return this.deck.move(c, pose, { duration, delay: k * stagger, lift: 0.03, group: 'deal' }).then(() => {
+      return this.deck.move(c, pose, { duration, delay: delays?.[k] ?? k * stagger, lift: 0.03, group: 'deal', leave }).then(() => {
         this.flying.delete(c);
         this.state.set(c, { ...slot });
         this.sync();
@@ -95,7 +96,21 @@ export class Hand {
     await Promise.all(flights);
   }
 
-  /** Takes cards out of the hand; they stay where they are drawn, for the game to move them onto the table */
+  /** Two ids change places (a stand-in and the card it stood for, in a room): the slots stay as they are */
+  swapIds(a, b) {
+    const k = (c) => (c === a ? b : c === b ? a : c);
+    if (!this.cards.includes(a) && !this.cards.includes(b)) return;
+    this.cards = this.cards.map(k);
+    for (const set of [this.selected, this.dim, this.glow, this.flying]) {
+      const had = [...set];
+      set.clear();
+      for (const c of had) set.add(k(c));
+    }
+    const state = new Map([...this.state].map(([c, v]) => [k(c), v]));
+    this.state = state;
+  }
+
+    /** Takes cards out of the hand; they stay where they are drawn, for the game to move them onto the table */
   remove(cards) {
     for (const c of cards) {
       const i = this.cards.indexOf(c);

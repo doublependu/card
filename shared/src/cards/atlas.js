@@ -32,6 +32,7 @@ export class CardAtlas {
   constructor({ size, anisotropy = 4, fourColor = false, request = () => {} }) {
     this.array = makeArray(size, ATLAS_LAYERS, anisotropy);
     this.fourColor = fourColor;
+    this.bigIndex = false;
     this.request = request;
     /** 1 for each layer drawn */
     this.drawn = new Uint8Array(ATLAS_LAYERS);
@@ -47,7 +48,7 @@ export class CardAtlas {
   draw(layer) {
     const { width, height, data, texture } = this.array;
     if (layer >= FACES) drawBack(this.ctx, width, height, layer - FACES);
-    else drawFace(this.ctx, layer, width, height, { fourColor: this.fourColor });
+    else drawFace(this.ctx, layer, width, height, { fourColor: this.fourColor, bigIndex: this.bigIndex });
     data.set(this.ctx.getImageData(0, 0, width, height).data, layer * width * height * 4);
     texture.addLayerUpdate(layer);
     texture.needsUpdate = true;
@@ -86,6 +87,17 @@ export class CardAtlas {
   setFourColor(on, showing = null) {
     if (this.fourColor === !!on) return;
     this.fourColor = !!on;
+    this.redrawFaces(showing);
+  }
+
+  /** The big-index faces (faces.js: BIG_INDEX_SHARE) on or off: a game turns them on where its cards are too small to read otherwise */
+  setBigIndex(on, showing = null) {
+    if (this.bigIndex === !!on) return;
+    this.bigIndex = !!on;
+    this.redrawFaces(showing);
+  }
+
+  redrawFaces(showing) {
     const was = this.drawn;
     this.drawn = new Uint8Array(ATLAS_LAYERS);
     for (const layer of BACK_LAYERS) this.drawn[layer] = was[layer];

@@ -12,7 +12,8 @@
     "dev": "node shared/tools/dev.mjs",
     "build": "node shared/tools/each.mjs build",
     "test": "node --test \"shared/tests/**/*.test.mjs\" \"games/*/tests/**/*.test.mjs\"",
-    "deploy": "node shared/tools/deploy-all.mjs"
+    "deploy": "node shared/tools/deploy-all.mjs",
+    "live": "node shared/tools/live.mjs"
   },
   "devDependencies": {
     "playwright-core": "^1.65.2",

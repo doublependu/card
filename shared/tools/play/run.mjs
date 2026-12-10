@@ -32,12 +32,15 @@ try {
     if (key !== lastKey) { lastKey = key; lastChange = Date.now(); }
     if (Date.now() - lastChange > 90000) throw new Error(`Stalled: ${JSON.stringify(s).slice(0, 800)}`);
     if (s.screen === 'menu' && hands > 0) break;
-    if (s.result) {
+    // A hand over: its result card, or (a game with none, as Blackjack) the game's own handOver(s), and its nextHand(game, lib) to go on
+    const over = s.result ? s.result.text : mod.handOver?.(s);
+    if (over) {
       hands++;
-      trace.push({ t: Date.now(), result: s.result.text.slice(0, 200) });
-      console.log(`hand ${hands}: ${s.result.text.slice(0, 120)}`);
+      trace.push({ t: Date.now(), result: over.slice(0, 200) });
+      console.log(`hand ${hands}: ${over.slice(0, 120)}`);
       if (hands >= HANDS) { await lib.screenshot(game, join(dir, "last.png")); break; }
-      await lib.press(game, '[data-next]');
+      if (s.result) await lib.press(game, '[data-next]');
+      else await mod.nextHand(game, lib);
       await game.page.waitForTimeout(200);
       continue;
     }

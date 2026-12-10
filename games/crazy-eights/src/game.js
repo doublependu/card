@@ -38,6 +38,7 @@ export const game = {
     return items;
   },
   lessons: () => import('./lessons.js'),
+  room: () => import('./room.js'),
   rulesPage: () => ({
     sub: 'Crazy Eights, the classic rules',
     body: [

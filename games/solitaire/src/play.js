@@ -5,31 +5,34 @@
 
 import { Vector3 } from 'three';
 import { Controller, Stopped } from '@card/shared/game/controller.js';
-import { createRobotHost } from '@card/shared/bots/host.js';
+import { solverHost } from '@card/shared/patience/solver.js';
+import { History, UNDO } from '@card/shared/patience/history.js';
+import { Drag } from '@card/shared/patience/drag.js';
+import { autoComplete } from '@card/shared/patience/auto.js';
+import { recordGame, recentGames, RECENT } from '@card/shared/patience/stats.js';
 import { cryptoRng, seededRng } from '@card/shared/rules/deck.js';
-import { loadSettings, ruleSettings, bumpStats, saveMatch, loadSave, storeSave, speedScale } from '@card/shared/save.js';
+import { loadSettings, ruleSettings, saveMatch, loadSave, speedScale } from '@card/shared/save.js';
 import { showResult, sheetBox } from '@card/shared/ui/result.js';
 import { h, announce, toast } from '@card/shared/ui/dom.js';
 import { cardText } from '@card/shared/cards/ids.js';
-import { FELT_Y, CARD_W, CARD_H, CARD_T } from '@card/shared/table/layout.js';
+import { FELT_Y, CARD_H } from '@card/shared/table/layout.js';
 import {
   create, apply, legal, check, canAutoComplete, autoMove, stuck, timeScore, describe, movingCards, onFoundations, foundationFor,
   fitsColumn, recyclesLeft, facedown
 } from './rules/klondike.js';
 import { heuristic, hintText, stateKey } from './heuristic.js';
-import { solitaireView, RAISE } from './view.js';
-import { pressOnTable } from './input.js';
+import { solitaireView } from './view.js';
+import { pressOnTable, bestPlace } from '@card/shared/patience/input.js';
 import { cascade, skipCascade } from './flourish.js';
 import { explainGame, clock } from './explain.js';
 
 const ALL = Array.from({ length: 52 }, (_, i) => i);
-const RECENT = 30;
 
 const roundRect = (r) => ({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) });
 const sameMove = (a, b) => a && b && a.type === b.type && (a.src ?? null) === (b.src ?? null) && (a.dst ?? null) === (b.dst ?? null) && (a.at ?? null) === (b.at ?? null);
 
 export class SolitaireGame extends Controller {
-  /** options: { mode, seed (a deal number), rules (overrides), resume (a saved game), buttons (lessons: which buttons show) } */
+  /** options: { mode ('play' | 'lesson' | 'race'), seed (a deal number), rules (overrides), resume (a saved game), buttons (lessons: which buttons show) } */
   constructor(app, options = {}) {
     super(app, options);
     const rules = { ...ruleSettings(), ...(options.rules ?? {}) };
@@ -42,8 +45,7 @@ export class SolitaireGame extends Controller {
     this.view = solitaireView(app);
     this.state = null;
     this.deal = null;
-    this.history = [];
-    this.moveLog = [];
+    this.history = new History();
     this.phase = 'idle';
     this.resolveAction = null;
     this.queued = null;
@@ -59,6 +61,8 @@ export class SolitaireGame extends Controller {
     this.afterEvents = null; // lessons: async (events, state) => {}
     this.want = null; // lessons: (move) => the move Pip asked for (the play scripts see which)
     this.ready = false;
+    this.raceInfo = null; // racing in a room: { no, seed, options, label, beginAt, now(), hints, trail, onMove(trail, state) }
+    this.solver = solverHost(() => import('./bots/hint.js'), () => new Worker(new URL('./bots/worker.js', import.meta.url), { type: 'module' }));
   }
 
   /** Listeners, the score line and the clock: once, from the first hand (lessons call playHand without run) */
@@ -85,19 +89,19 @@ export class SolitaireGame extends Controller {
     if (this.relayout) this.view.listeners.delete(this.relayout);
     clearInterval(this.timer);
     clearTimeout(this.backgroundTimer);
-    this.host?.dispose();
+    this.solver.dispose();
     this.table.glow([]);
     this.view.marks(null);
     this.app.coach?.hideBubble();
     this.table.hand.setVisible(true);
   }
 
-  pause() { super.pause(); this.tick(); this.running = false; }
+  pause() { super.pause(); this.tick(); if (!this.raceInfo) this.running = false; }
   resume() { super.resume(); this.startClock(); }
 
   saveForLater() {
     this.tick();
-    if (this.mode === 'play' && this.state && !this.state.won && this.moveLog.length) this.save();
+    if (this.mode === 'play' && this.state && !this.state.won && this.history.moves.length) this.save();
   }
 
   // --- the games ---
@@ -112,6 +116,30 @@ export class SolitaireGame extends Controller {
       this.check();
       this.games++;
     }
+  }
+
+  /**
+   * A race in a room (shared/src/net/race-page.js runs it): the race's deal, the server's clock from your Start, the moves so far after a
+   * reload. Resolves when you win or give up: { won, trail (every move, undos included), score }.
+   */
+  async race(r) {
+    this.raceInfo = r;
+    this.options = { ...r.options };
+    this.buttons = r.hints ? ['auto', 'undo', 'hint', 'new'] : ['auto', 'undo', 'new'];
+    this.buttonSig = null;
+    this.setup();
+    const outcome = await this.playHand({ seed: r.seed, trail: r.trail });
+    this.check();
+    // The race's clock stops here, for a win or giving up
+    this.tick();
+    this.running = false;
+    this.updateHud();
+    if (outcome === 'abort') return { aborted: true };
+    const out = { won: outcome === 'won', trail: this.history.trail.slice(), score: this.score() };
+    // The result goes to the room now, before the cascade: the server's clock stops when it gets it
+    r.onEnd?.(out);
+    if (outcome === 'won') await this.raceWin();
+    return out;
   }
 
   /** The deal for the next game: the URL's deal number first, then a winnable one (or a random one, as Settings say) */
@@ -130,16 +158,15 @@ export class SolitaireGame extends Controller {
 
   /**
    * One game, from the shuffle to the win or giving up: 'won' | 'new'. `deck` stacks it (lessons, tests) and `prepare(state)` may set up
-   * a position; `resume` is a saved game.
+   * a position; `resume` is a saved game; `trail` the moves so far in a race (undos included).
    */
-  async playHand({ deck = null, prepare = null, seed = null, resume = null } = {}) {
+  async playHand({ deck = null, prepare = null, seed = null, resume = null, trail = null } = {}) {
     this.setup();
     const t = this.table;
     this.phase = 'deal';
     this.plan = null;
     this.lastHint = null;
-    this.history = [];
-    this.moveLog = [];
+    this.history.clear();
     let state;
     if (resume) {
       this.options = { ...resume.options };
@@ -148,8 +175,7 @@ export class SolitaireGame extends Controller {
       for (const m of resume.moves) {
         const r = apply(state, m);
         if (r.error) break;
-        this.history.push(state);
-        this.moveLog.push(m);
+        this.history.push(state, m);
         state = r.state;
       }
       this.seconds = resume.seconds ?? 0;
@@ -159,6 +185,13 @@ export class SolitaireGame extends Controller {
       state = create(this.options, this.rng, { deck, seed: this.deal.seed });
       prepare?.(state);
       this.seconds = 0;
+      for (const m of trail ?? []) {
+        if (m === UNDO) { state = this.history.undo() ?? state; continue; }
+        const r = apply(state, m);
+        if (r.error) break;
+        this.history.push(state, m);
+        state = r.state;
+      }
     }
     this.state = state;
     this.running = false;
@@ -167,7 +200,7 @@ export class SolitaireGame extends Controller {
     this.app.actions.hide();
     t.glow([]);
     t.reset(ALL);
-    if (resume) {
+    if (resume || trail?.length) {
       await this.view.sync(state, { instant: true });
     } else {
       if (this.mode !== 'lesson') await t.shuffle(ALL, this.rng);
@@ -175,7 +208,7 @@ export class SolitaireGame extends Controller {
       await this.dealAnimation(state);
     }
     this.check();
-    if (resume) this.startClock();
+    if (resume || this.raceInfo) this.startClock();
     return this.loop();
   }
 
@@ -220,6 +253,7 @@ export class SolitaireGame extends Controller {
       }
       this.clearHint();
       if (act.cmd === 'undo') { await this.undo(); continue; }
+      if (act.cmd === 'abort') return 'abort';
       if (act.cmd === 'new') { if (await this.confirmNew()) return 'new'; continue; }
       if (act.cmd === 'auto') { await this.autoComplete(); continue; }
       const refuse = this.vet?.(act.move, this.state);
@@ -256,8 +290,7 @@ export class SolitaireGame extends Controller {
       return false;
     }
     this.startClock();
-    this.history.push(this.state);
-    this.moveLog.push(move);
+    this.history.push(this.state, move);
     const before = this.state;
     this.state = r.state;
     this.view.marks(this.state);
@@ -267,6 +300,7 @@ export class SolitaireGame extends Controller {
     announce(this.announceFor(before, move, r.events));
     this.updateHud();
     this.save();
+    this.raceInfo?.onMove(this.history.trail, this.state);
     const fast = this.fast;
     const k = Math.min(1, speedScale());
     await this.view.sync(this.state, {
@@ -276,7 +310,7 @@ export class SolitaireGame extends Controller {
     this.check();
     if (this.afterEvents) await this.afterEvents(r.events, this.state);
     this.check();
-    if (!this.state.won && stuck(this.state) && this.mode === 'play') {
+    if (!this.state.won && stuck(this.state) && this.mode !== 'lesson') {
       toast(this.history.length ? 'No moves left that help. Undo, or start a new deal.' : 'No moves at all: start a new deal.', 4);
     }
     return true;
@@ -291,12 +325,12 @@ export class SolitaireGame extends Controller {
   async undo() {
     if (!this.history.length) return;
     const before = this.state;
-    this.state = this.history.pop();
-    this.moveLog.pop();
+    this.state = this.history.undo();
     this.view.marks(this.state);
     this.app.sound.play('select');
     this.updateHud();
     this.save();
+    this.raceInfo?.onMove(this.history.trail, this.state);
     const moved = ALL.filter((c) => {
       const a = this.view.poses(before).get(c), b = this.view.poses(this.state).get(c);
       return a && b && a.pos.distanceToSquared(b.pos) > 1e-8;
@@ -307,12 +341,7 @@ export class SolitaireGame extends Controller {
   /** Every card face up: the rest go up by themselves, lowest first */
   async autoComplete() {
     this.app.actions.hide();
-    for (let guard = 0; guard < 400 && !this.state.won; guard++) {
-      await this.gate();
-      const m = autoMove(this.state);
-      if (!m) break;
-      await this.play(m, { quick: true });
-    }
+    await autoComplete(this, (s) => (s.won ? null : autoMove(s)));
   }
 
   // --- input on the table ---
@@ -370,15 +399,9 @@ export class SolitaireGame extends Controller {
     if (hit.stock) return s.stock.length ? { type: 'draw' } : { type: 'recycle' };
     // A card on a foundation comes down only when dragged: a tap there is more likely a slip
     if (hit.src?.[0] === 'f') return null;
-    const moves = this.movesFor(hit);
-    if (!moves.length) return null;
-    const up = moves.find((m) => m.dst[0] === 'f');
-    if (up) return up;
-    // A column with cards before an empty one (a king moving from one empty place to another gains nothing)
-    const filled = moves.find((m) => s.tab[Number(m.dst.slice(1))].length);
-    if (filled) return filled;
-    if (hit.src?.[0] === 't' && hit.at === 0) return null;
-    return moves[0];
+    // A foundation first, then a column with cards before an empty one (a king moving from one empty place to another gains nothing)
+    const fromBottom = hit.src?.[0] === 't' && hit.at === 0;
+    return bestPlace(this.movesFor(hit), (m) => (m.dst[0] === 'f' ? 0 : s.tab[Number(m.dst.slice(1))].length ? 1 : fromBottom ? Infinity : 2));
   }
 
   tap(hit) {
@@ -413,10 +436,7 @@ export class SolitaireGame extends Controller {
 
   dragStart(hit, x, y) {
     if (!this.resolveAction || !hit.cards?.length) return false;
-    const deck = this.table.deck;
-    const base = deck.pose(hit.cards[0]).pos.clone();
-    const grab = this.view.floorAt(x, y, FELT_Y + RAISE) ?? base.clone();
-    this.dragging = { hit, offsets: hit.cards.map((c) => deck.pose(c).pos.clone().sub(base)), grab: base.clone().sub(grab).setY(0), moves: this.movesFor(hit) };
+    this.dragging = new Drag(this.view, hit, x, y, this.movesFor(hit));
     this.table.glow(this.dragging.moves.map((m) => this.destCard(m)).filter((c) => c !== null), 0.35);
     this.view.marks(this.state, { glow: this.dragging.moves.filter((m) => this.destCard(m) === null).map((m) => m.dst) });
     this.app.sound.play('select');
@@ -431,17 +451,7 @@ export class SolitaireGame extends Controller {
   }
 
   dragMove(x, y) {
-    const d = this.dragging;
-    if (!d) return;
-    const p = this.view.floorAt(x, y, FELT_Y + RAISE);
-    if (!p) return;
-    const deck = this.table.deck;
-    d.hit.cards.forEach((c, k) => {
-      const pos = p.clone().add(d.grab).add(d.offsets[k]);
-      pos.y = FELT_Y + RAISE + k * CARD_T * 3;
-      deck.set(c, { pos, scale: 1 });
-    });
-    d.at = p.clone().add(d.grab);
+    this.dragging?.move(x, y);
   }
 
   /** Drops on the nearest legal place to where the card is, if it's close enough; else the cards go back */
@@ -451,23 +461,13 @@ export class SolitaireGame extends Controller {
     if (!d) return;
     this.table.glow([]);
     this.view.marks(this.state);
-    const at = d.at;
-    let best = null, bestD = Infinity;
-    if (at) {
-      for (const m of d.moves) {
-        const land = this.view.landing(this.state, m.dst);
-        let dist;
-        if (m.dst[0] === 't' && this.state.tab[Number(m.dst.slice(1))].length) {
-          // A column takes a card dropped anywhere along it
-          const top = this.view.L.cols[Number(m.dst.slice(1))].z;
-          const dz = at.z < top ? top - at.z : at.z > land.z ? at.z - land.z : 0;
-          dist = Math.hypot(at.x - land.x, dz);
-        } else dist = Math.hypot(at.x - land.x, at.z - land.z);
-        if (dist < bestD) { bestD = dist; best = m; }
-      }
-    }
-    if (best && bestD < CARD_W * 1.6) { this.act({ move: best, dragged: true }); return; }
-    if (at && d.moves.length === 0) toast(`The ${cardText(d.hit.cards[0])} has nowhere to go.`, 1.6);
+    const best = d.drop((m) => {
+      const land = this.view.landing(this.state, m.dst);
+      const i = Number(m.dst.slice(1));
+      return m.dst[0] === 't' && this.state.tab[i].length ? { x: land.x, z: land.z, top: this.view.L.cols[i].z } : { x: land.x, z: land.z };
+    });
+    if (best) { this.act({ move: best, dragged: true }); return; }
+    if (d.at && d.moves.length === 0) toast(`The ${cardText(d.hit.cards[0])} has nowhere to go.`, 1.6);
     this.app.sound.play('pass');
     this.view.sync(this.state, { duration: 0.2 });
   }
@@ -521,13 +521,15 @@ export class SolitaireGame extends Controller {
   }
 
   startClock() {
-    if (this.mode !== 'play' || !this.state || this.state.won || this.running || this.paused) return;
+    if (this.mode === 'lesson' || !this.state || this.state.won || this.running || (this.paused && !this.raceInfo)) return;
     this.running = true;
     this.lastTick = performance.now();
   }
 
   tick() {
     if (!this.running) return;
+    // A race runs on the server's clock, from your Start, through pauses
+    if (this.raceInfo) { this.seconds = Math.max(0, (this.raceInfo.now() - this.raceInfo.beginAt) / 1000); this.updateHud(); return; }
     const now = performance.now();
     if (this.app.screen === 'playing' && !this.paused && document.visibilityState !== 'hidden') this.seconds += (now - this.lastTick) / 1000;
     this.lastTick = now;
@@ -541,10 +543,12 @@ export class SolitaireGame extends Controller {
   updateHud() {
     if (!this.hud || !this.state) return;
     const s = this.state;
-    const deal = this.deal?.seed ? `Deal ${this.deal.seed}${this.deal.random ? ' (random)' : ''}` : this.mode === 'lesson' ? 'Lesson' : '';
+    const deal = this.raceInfo ? this.raceInfo.label : this.deal?.seed ? `Deal ${this.deal.seed}${this.deal.random ? ' (random)' : ''}` : this.mode === 'lesson' ? 'Lesson' : '';
+    // In a race an undo counts as a move
+    const moves = this.raceInfo ? this.history.trail.length : s.moves;
     const parts = this.mode === 'lesson'
-      ? [['Moves', s.moves]]
-      : [['Score', this.score()], ['Time', clock(this.seconds)], ['Moves', s.moves]];
+      ? [['Moves', moves]]
+      : [['Score', this.score()], ['Time', clock(this.seconds)], ['Moves', moves]];
     const passes = s.options.passes ? [['Passes', `${Math.min(s.pass, s.options.passes)}/${s.options.passes}`]] : [];
     this.hud.replaceChildren(
       ...[...parts, ...passes].map(([k, v]) => h('span', { class: 'cell' }, h('small', {}, k), h('b', {}, String(v)))),
@@ -558,20 +562,9 @@ export class SolitaireGame extends Controller {
     return this.plan?.get(stateKey(s)) ?? null;
   }
 
-  async getHost() {
-    if (!this.hostReady) {
-      this.hostReady = import('./bots/hint.js').then(({ decide }) => {
-        this.host = createRobotHost({ decide, limitMs: 4000, worker: () => new Worker(new URL('./bots/worker.js', import.meta.url), { type: 'module' }) });
-        return this.host;
-      });
-    }
-    return this.hostReady;
-  }
-
   /** Asks the solver (in the worker) about a state; remembers the plan if it finds a win */
   async solveFor(s) {
-    const host = await this.getHost();
-    const res = await host.decide(s, { budget: host.inWorker ? 150000 : 50000 });
+    const res = await this.solver.solve(s);
     if (res?.plan) {
       const { planSteps } = await import('./bots/hint.js');
       this.plan = planSteps(s, res.plan);
@@ -582,7 +575,7 @@ export class SolitaireGame extends Controller {
   /** With hints on, the solver looks ahead while you think, so Pip's ? answers at once */
   scheduleBackground() {
     clearTimeout(this.backgroundTimer);
-    if (!loadSettings().hints || this.mode !== 'play' || !this.state || this.planned(this.state)) return;
+    if (!(this.raceInfo ? this.raceInfo.hints : loadSettings().hints && this.mode === 'play') || !this.state || this.planned(this.state)) return;
     const s = this.state;
     this.backgroundTimer = setTimeout(() => { if (this.state === s && !this.stopped) this.solveFor(s).catch(() => {}); }, 600);
   }
@@ -630,13 +623,13 @@ export class SolitaireGame extends Controller {
     this.lastHint = null;
     this.table.glow([]);
     if (this.state) this.view.marks(this.state);
-    if (this.mode === 'play') this.app.coach?.hideBubble();
+    if (this.mode !== 'lesson') this.app.coach?.hideBubble();
   }
 
   /** Pip's ? (with hints on): the plan's move if the solver has one, else the heuristic's */
   advice() {
     const s = this.state;
-    if (!s || this.phase !== 'play' || !this.resolveAction) return null;
+    if (!s || this.phase !== 'play' || !this.resolveAction || (this.raceInfo && !this.raceInfo.hints)) return null;
     const planned = this.planned(s);
     const h0 = planned ? null : heuristic(s);
     const move = planned ?? h0?.move;
@@ -651,35 +644,18 @@ export class SolitaireGame extends Controller {
 
   // --- results ---
 
-  recentList() {
-    const stats = loadSave().stats;
-    if (!Array.isArray(stats.recent)) stats.recent = [];
-    return stats.recent;
-  }
-
   /** Records a finished game in the stats (per draw mode) and the recent list */
   record(won) {
     if (this.mode !== 'play') return;
     const s = this.state;
-    const d = s.options.draw;
-    const total = this.score();
-    const stats = loadSave().stats;
-    const patch = { played: 1, won: won ? 1 : 0, [`games${d}`]: 1, [`wins${d}`]: won ? 1 : 0 };
-    if (won) Object.assign(patch, { [`bestScore${d}`]: total, [`fastTime${d}`]: Math.max(1, Math.floor(this.seconds)), [`fastMoves${d}`]: s.moves });
-    bumpStats(patch);
-    stats[`streak${d}`] = won ? (stats[`streak${d}`] ?? 0) + 1 : 0;
-    stats[`bestStreak${d}`] = Math.max(stats[`bestStreak${d}`] ?? 0, stats[`streak${d}`]);
-    const recent = this.recentList();
-    recent.unshift({ d, n: this.deal?.seed ?? 0, r: this.deal?.random ? 1 : 0, w: won ? 1 : 0, s: total, t: Math.round(this.seconds), m: s.moves, up: onFoundations(s), at: Date.now() });
-    recent.length = Math.min(recent.length, RECENT);
-    storeSave();
+    recordGame(s.options.draw, { won, score: this.score(), seconds: this.seconds, moves: s.moves, deal: this.deal?.seed ?? 0, random: this.deal?.random, home: onFoundations(s) });
     saveMatch(null);
   }
 
   save() {
     if (this.mode !== 'play' || !this.state || !this.deal?.seed) return;
-    if (this.state.won || !this.moveLog.length) { saveMatch(null); return; }
-    saveMatch({ kind: 'klondike', options: this.options, seed: this.deal.seed, winnable: this.deal.winnable, random: this.deal.random, moves: this.moveLog, seconds: Math.round(this.seconds) });
+    if (this.state.won || !this.history.moves.length) { saveMatch(null); return; }
+    saveMatch({ kind: 'klondike', options: this.options, seed: this.deal.seed, winnable: this.deal.winnable, random: this.deal.random, moves: this.history.moves, seconds: Math.round(this.seconds) });
   }
 
   rows() {
@@ -687,7 +663,7 @@ export class SolitaireGame extends Controller {
     const ts = timeScore(s.points, this.seconds, s.won);
     return [
       ['Score', String(ts.total), s.won ? 'plus' : ''],
-      ...(this.mode === 'play' ? [['Time', clock(this.seconds)]] : []),
+      ...(this.mode !== 'lesson' ? [['Time', clock(this.seconds)]] : []),
       ['Moves', String(s.moves)],
       ...(s.won ? [] : [['On the foundations', `${onFoundations(s)} of 52`], ['Still face down', String(facedown(s))]])
     ];
@@ -725,6 +701,7 @@ export class SolitaireGame extends Controller {
   /** New deal mid-game: give this one up (a game lost), or keep playing */
   async confirmNew() {
     const s = this.state;
+    if (this.raceInfo) return this.confirmGiveUp();
     // A deal not yet touched just goes: no game lost
     if (!s.moves || this.mode !== 'play') return true;
     this.tick();
@@ -743,8 +720,37 @@ export class SolitaireGame extends Controller {
     return true;
   }
 
+  /** New deal in a race: give it up (it goes on the board as given up), or keep racing. The clock runs on. */
+  async confirmGiveUp() {
+    this.app.actions.hide();
+    let keep = false;
+    const what = await showResult(this.app, {
+      title: 'Give up this race?', sub: 'It goes on the board as given up, with your score so far. The clock keeps running while you decide.',
+      rows: this.rows(), next: 'Give up',
+      extra: h('div', { class: 'row end keep-row' }, h('button', { class: 'chip-btn', 'data-keep': '', onclick: () => { keep = true; this.app.onHide?.(); } }, 'Keep racing'))
+    });
+    this.app.onHide = null;
+    if (what === 'hidden' && !keep) throw new Stopped();
+    if (keep) { this.buttonSig = null; return false; }
+    return true;
+  }
+
+  /** A race won: the cascade, and the race card takes over */
+  async raceWin() {
+    this.phase = 'won';
+    this.tick();
+    this.running = false;
+    this.app.actions.hide();
+    this.app.coach?.hideBubble();
+    this.updateHud();
+    this.app.sound.play('win');
+    announce('You win!');
+    if (!this.fast) await cascade(this.table, this.state, this.view.L.region);
+    this.check();
+  }
+
   sheet() {
-    const recent = this.recentList();
+    const recent = recentGames();
     const stats = loadSave().stats;
     const rows = recent.map((g) => [new Date(g.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), `${g.n}${g.r ? '*' : ''}`, `draw ${g.d}`, g.w ? 'won' : `${g.up}/52`, String(g.s), clock(g.t), String(g.m)]);
     return {
@@ -769,10 +775,9 @@ export class SolitaireGame extends Controller {
     s.tab.forEach((col, i) => { for (let k = s.down[i]; k < col.length; k++) if (!lit.has(col[k])) rects.push(pad(t.cardRect(col[k]), 0.6)); });
     for (const name of ['stock', 'f0', 'f1', 'f2', 'f3']) rects.push(pad(this.view.slotRect(name), 0.6));
     const box = (el, weight) => { if (!el || el.hidden) return; const r = el.getBoundingClientRect(); if (r.width) rects.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, weight }); };
-    box(this.app.actions.el, 3);
-    // The score line and the corner buttons too: with nothing else in the way Pip took the first free corner, over the score
+    // The score line too: with nothing else in the way Pip took the first free corner, over the score (the coach keeps off the action
+    // bar and the corner buttons itself)
     box(this.hud, 0.2);
-    for (const el of this.app.ui.querySelectorAll('.corner-btn')) box(el, 1);
     return rects;
   }
 

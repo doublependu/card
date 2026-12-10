@@ -1,0 +1,10 @@
+/* Blackjack: each hand's chip under its cards (its total and the points at stake, then what it won) */
+.bj-chips { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.bj-chip { position: absolute; left: 0; top: 0; padding: 2px 8px; border-radius: 999px; background: rgba(255, 252, 244, .93); color: #2a241c; font-size: 13px; font-weight: 700; white-space: nowrap; box-shadow: 0 1px 6px rgba(60, 40, 15, .25); }
+.bj-chip.live { background: #ffd23f; }
+.bj-chip.won { background: #2f8f4e; color: #fff; }
+.bj-chip.lost { background: #8a3a2f; color: #fff; }
+.bj-chip.push { background: #6b6455; color: #fff; }
+.bj-chip.dealer { background: rgba(32, 46, 38, .88); color: #fff; }
+@media (max-width: 480px) { .bj-chip { font-size: 12px; padding: 1px 6px; } }
+.act-btn.hinted { box-shadow: 0 0 0 3px #ffd23f, 0 0 14px 2px rgba(255, 210, 63, .7); }

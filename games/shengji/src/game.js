@@ -43,8 +43,10 @@ export const game = {
   lessons: () => import('./lessons.js'),
   learnSub: 'Nine lessons with Pip: points, trumps, the kitty, tractors and throws',
   rulesPage: () => ({
-    sub: 'Tractor (Shengji, 升级), Pagat’s rules',
+    sub: 'Tractor (Tuolaji 拖拉机, Shengji 升级, 80 Points 八十分), Pagat’s rules',
     body: [
+      h('h3', {}, 'Also called'),
+      h('p', {}, 'Tuolaji (', h('span', { lang: 'zh' }, '拖拉机'), ', “tractor”) and 80 Points (', h('span', { lang: 'zh' }, '八十分'), ') are names for this two-deck game. Shengji (', h('span', { lang: 'zh' }, '升级'), ', “level up”) names it too, and also the whole family of games like it, played with one, two or three packs.'),
       h('h3', {}, 'Teams, cards and levels'),
       'Four players in two teams: you and your partner opposite against the other two. Two packs with four jokers (108 cards): 25 each, and 8 left face down as the kitty. Play goes anticlockwise. Each team has a level, starting at 2; the first team past A wins. The level of the team that starts the hand is the trump rank for that hand.',
       h('h3', {}, 'Trumps'),

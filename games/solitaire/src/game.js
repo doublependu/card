@@ -4,6 +4,7 @@ import './style.css';
 import { Vector3, MathUtils } from 'three';
 import { h } from '@card/shared/ui/dom.js';
 import { loadSave, ruleSettings } from '@card/shared/save.js';
+import { modeStats, modeRows } from '@card/shared/patience/stats.js';
 import { FELT_Y } from '@card/shared/table/layout.js';
 import { SolitaireGame } from './play.js';
 import { solitaireView } from './view.js';
@@ -14,7 +15,6 @@ import { clock } from './explain.js';
 const fitPoints = (table) => framePoints(computeLayout({ width: table.stage.width, height: table.stage.height })).map(([x, z]) => new Vector3(x, FELT_Y, z));
 const pitch = (aspect) => MathUtils.degToRad(aspect < 1 / 1.05 ? 87 : 84);
 
-const pct = (won, games) => (games ? ` (${Math.round((100 * won) / games)}%)` : '');
 const drawLabel = (d) => (Number(d) === 3 ? 'Draw 3' : 'Draw 1');
 const passLabel = (p) => (Number(p) === 1 ? 'one pass' : Number(p) === 3 ? 'three passes' : 'unlimited passes');
 
@@ -32,14 +32,8 @@ export const game = {
     { key: 'passes', label: 'Passes', options: [[0, 'Unlimited'], [3, '3'], [1, '1']], note: 'How many times you may go through the stock.' },
     { key: 'deals', label: 'Deals', options: [['winnable', 'Winnable'], ['random', 'Random']], note: 'Winnable deals were each solved by the computer first. A random deal may have no way to win.' }
   ],
-  stats: { games1: 0, wins1: 0, streak1: 0, bestStreak1: 0, games3: 0, wins3: 0, streak3: 0, bestStreak3: 0 },
-  statsRows: (s) => [1, 3].flatMap((d) => [
-    [`Draw ${d}: games`, s[`games${d}`] ?? 0],
-    [`Draw ${d}: wins`, `${s[`wins${d}`] ?? 0}${pct(s[`wins${d}`] ?? 0, s[`games${d}`] ?? 0)}`],
-    [`Draw ${d}: wins in a row`, `${s[`streak${d}`] ?? 0} (best ${s[`bestStreak${d}`] ?? 0})`],
-    [`Draw ${d}: fastest win`, s[`fastTime${d}`] ? clock(s[`fastTime${d}`]) : '–'],
-    [`Draw ${d}: best score`, s[`bestScore${d}`] ?? '–']
-  ]),
+  stats: modeStats([1, 3]),
+  statsRows: (s) => modeRows(s, [[1, 'Draw 1'], [3, 'Draw 3']], clock),
   menu(app) {
     solitaireView(app).install();
     const saved = loadSave().match;
@@ -63,6 +57,8 @@ export const game = {
     return items;
   },
   lessons: () => import('./lessons.js'),
+  room: () => import('./room.js'),
+  race: true,
   afterInteractive(app) {
     solitaireView(app);
     // The deal list, so the first Play deals at once

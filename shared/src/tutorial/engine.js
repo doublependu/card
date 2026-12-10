@@ -30,9 +30,10 @@ export class Lesson {
     return r;
   }
 
-  async ask(text, options) {
+  /** `opts.right`: the right answer, for when Pip pages back to the question */
+  async ask(text, options, opts) {
     this.check();
-    const r = await this.coach.ask(text, options);
+    const r = await this.coach.ask(text, options, opts);
     this.check();
     return r;
   }
@@ -40,7 +41,7 @@ export class Lesson {
   /** Asks a question until the right answer is chosen; `explain[i]` is what Pip says for each wrong answer */
   async quiz(text, options, right, explain = []) {
     for (;;) {
-      const i = await this.ask(text, options);
+      const i = await this.ask(text, options, { right });
       if (i === right) { this.coach.hideBubble(); return; }
       await this.say(explain[i] ?? 'Not quite. Try again.', { buttons: [['Try again', true]] });
     }
@@ -84,6 +85,7 @@ export async function runLesson(app, def, lessons) {
   app.hidePanel('playing');
   const coach = await app.loadCoach();
   coach.always = true;
+  coach.startLesson();
   try {
     await def.run(lesson);
     markLesson(def.id);

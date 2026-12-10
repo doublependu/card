@@ -3,7 +3,10 @@
 // floats. Cards stacked on one spot (a pile) share one blob, which would otherwise add up to black. One draw call, refreshed only on
 // frames where a card or a pillow moved.
 
-import { InstancedMesh, PlaneGeometry, ShaderMaterial, InstancedBufferAttribute, Matrix4, Vector3, Quaternion, DynamicDrawUsage } from 'three';
+import {
+  InstancedMesh, PlaneGeometry, ShaderMaterial, InstancedBufferAttribute, Matrix4, Vector3, Quaternion, DynamicDrawUsage, CustomBlending,
+  SrcAlphaFactor, OneMinusSrcAlphaFactor, AddEquation
+} from 'three';
 import { FELT_Y, CARD_W, CARD_H } from './layout.js';
 
 /** Room for the pillows of any arrangement */
@@ -35,8 +38,14 @@ export class Blobs {
     this.params = new InstancedBufferAttribute(new Float32Array(this.capacity * 3), 3);
     this.params.setUsage(DynamicDrawUsage);
     geometry.setAttribute('iBlob', this.params);
+    // Blended, but drawn with the opaque things (poker's fix): after the carpet (render order -2) and before whatever lies on it, so it can
+    // only darken the carpet. As a transparent thing it came after the cards, and a card lying on the carpet wore its own blob on its face.
     const material = new ShaderMaterial({
-      transparent: true,
+      transparent: false,
+      blending: CustomBlending,
+      blendEquation: AddEquation,
+      blendSrc: SrcAlphaFactor,
+      blendDst: OneMinusSrcAlphaFactor,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1,

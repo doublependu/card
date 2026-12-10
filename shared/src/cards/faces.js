@@ -13,6 +13,11 @@ import { RANKS } from './ids.js';
 export const FONT = 'CardFont, "Overpass", system-ui, sans-serif';
 /** The corner rank's height as a share of the card's height (jumbo index) */
 export const INDEX_SHARE = 0.21;
+/**
+ * The big index (a small screen's faces, where the jumbo index would read under 12 px: Spider's ten columns on a phone): the rank at this
+ * share of the card's height, with its suit beside it rather than under it, so both show in the strip a covered card leaves
+ */
+export const BIG_INDEX_SHARE = 0.3;
 
 // Suit shapes in a 100 × 100 box, y down
 const SUIT_PATHS = [
@@ -95,7 +100,7 @@ function paper(ctx, w, h, white = false) {
 }
 
 /** The face of `face` (0-51 rank * 4 + suit, 52 the black joker, 53 the red joker) on a w × h canvas */
-export function drawFace(ctx, face, w, h, { fourColor = false } = {}) {
+export function drawFace(ctx, face, w, h, { fourColor = false, bigIndex = false } = {}) {
   ctx.save();
   ctx.clearRect(0, 0, w, h);
   if (face >= 52) {
@@ -107,6 +112,11 @@ export function drawFace(ctx, face, w, h, { fourColor = false } = {}) {
   paper(ctx, w, h);
   const rank = face >> 2, suit = face & 3;
   const color = (fourColor ? COLORS.four : COLORS.two)[suit];
+  if (bigIndex) {
+    drawBigIndex(ctx, rank, suit, w, h, color);
+    ctx.restore();
+    return;
+  }
   // Jumbo corner indices: the rank at 21% of the card's height, the suit under it; the 10 condensed
   const label = rank === 8 ? '10' : RANKS[rank];
   const indexH = h * INDEX_SHARE;
@@ -131,6 +141,32 @@ export function drawFace(ctx, face, w, h, { fourColor = false } = {}) {
   else if (rank === 12) drawAce(ctx, suit, w, h, color);
   else drawCourt(ctx, rank, suit, w, h, color);
   ctx.restore();
+}
+
+/** The index only, large: the rank and its suit side by side across the top, again upside down at the bottom, one big suit between */
+function drawBigIndex(ctx, rank, suit, w, h, color) {
+  const label = rank === 8 ? '10' : RANKS[rank];
+  const size = h * BIG_INDEX_SHARE;
+  const squeeze = label === '10' ? 0.62 : label === 'Q' || label === 'K' ? 0.9 : 1;
+  ctx.fillStyle = color;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = `800 ${size}px ${FONT}`;
+  const tw = ctx.measureText(label).width * squeeze;
+  const pip = Math.min(size * 0.82, w - tw - w * 0.16);
+  for (const flip of [false, true]) {
+    ctx.save();
+    if (flip) { ctx.translate(w, h); ctx.rotate(Math.PI); }
+    const x = w * 0.05, base = h * 0.04 + size * 0.78;
+    ctx.save();
+    ctx.translate(x, base);
+    ctx.scale(squeeze, 1);
+    ctx.fillText(label, 0, 0);
+    ctx.restore();
+    drawPip(ctx, suit, x + tw + w * 0.05 + pip / 2, base - size * 0.36, pip, color);
+    ctx.restore();
+  }
+  drawPip(ctx, suit, w / 2, h / 2, w * 0.42, color);
 }
 
 function drawPips(ctx, n, suit, w, h, color) {

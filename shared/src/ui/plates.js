@@ -149,22 +149,31 @@ export class Plates {
       const sorted = others.sort((a, b) => this.seating.place(a) - this.seating.place(b));
       const n = sorted.length;
       const left = 8, right = stage.width - BUTTON_COLUMN;
-      // Evenly spaced, then pushed apart where a wide plate ("Dial-Up · Starter") would touch its neighbour
-      const ws = sorted.map((s) => this.els[s].offsetWidth);
-      const xs = sorted.map((s, k) => Math.min(Math.max(left + ((right - left) * (k + 0.5)) / n, left + ws[k] / 2), right - ws[k] / 2));
       const gap = 4;
-      for (let k = 1; k < n; k++) xs[k] = Math.max(xs[k], xs[k - 1] + (ws[k - 1] + ws[k]) / 2 + gap);
-      if (n) xs[n - 1] = Math.min(xs[n - 1], right - ws[n - 1] / 2);
-      for (let k = n - 2; k >= 0; k--) xs[k] = Math.min(xs[k], xs[k + 1] - (ws[k + 1] + ws[k]) / 2 - gap);
-      for (let k = 0; k < n; k++) xs[k] = Math.max(xs[k], left + ws[k] / 2);
+      const ws = sorted.map((s) => this.els[s].offsetWidth);
+      const hs = sorted.map((s) => this.els[s].offsetHeight);
+      // Too many to fit in a row (five others on a phone): two staggered rows, still left to right in seat order
+      const rows = n > 2 && ws.reduce((a, w) => a + w, 0) + gap * (n - 1) > right - left ? 2 : 1;
+      // Evenly spaced, then pushed apart where a wide plate ("Dial-Up · Starter") would touch its neighbour in its row
+      const xs = sorted.map((s, k) => Math.min(Math.max(left + ((right - left) * (k + 0.5)) / n, left + ws[k] / 2), right - ws[k] / 2));
+      for (let r = 0; r < rows; r++) {
+        const ks = sorted.map((_, k) => k).filter((k) => k % rows === r);
+        for (let i = 1; i < ks.length; i++) xs[ks[i]] = Math.max(xs[ks[i]], xs[ks[i - 1]] + (ws[ks[i - 1]] + ws[ks[i]]) / 2 + gap);
+        const last = ks[ks.length - 1];
+        if (ks.length) xs[last] = Math.min(xs[last], right - ws[last] / 2);
+        for (let i = ks.length - 2; i >= 0; i--) xs[ks[i]] = Math.min(xs[ks[i]], xs[ks[i + 1]] - (ws[ks[i + 1]] + ws[ks[i]]) / 2 - gap);
+        for (const k of ks) xs[k] = Math.max(xs[k], left + ws[k] / 2);
+      }
+      const rowH = [0, 1].map((r) => Math.max(0, ...hs.filter((_, k) => k % rows === r)));
       sorted.forEach((s, k) => {
         const el = this.els[s];
+        const dy = k % rows === 1 ? rowH[0] + gap : 0;
         el.style.left = '0';
         el.style.top = '0';
-        el.style.transform = `translate(${Math.round(xs[k] - ws[k] / 2)}px, calc(${BAND_TOP}px + var(--safe-t)))`;
+        el.style.transform = `translate(${Math.round(xs[k] - ws[k] / 2)}px, calc(${BAND_TOP + dy}px + var(--safe-t)))`;
       });
-      const bottom = BAND_TOP + Math.max(0, ...sorted.map((s) => this.els[s].offsetHeight)) + 10;
-      this.band = { top: 0, bottom };
+      const bottom = BAND_TOP + rowH[0] + (rows === 2 ? rowH[1] + gap : 0) + 10;
+      this.band = { top: 0, bottom, rows };
       return;
     }
     this.band = { top: 0, bottom: 0 };

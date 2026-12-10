@@ -84,6 +84,7 @@ export const game = {
   stats: {}, statsRows: (stats) => [[label, value]],
   menu: (app) => [{ id, title, sub, right, onClick }], // the first is the primary button; Learn, Settings, Rules, Stats follow
   lessons: () => import('./lessons.js'),
+  room: () => import('./room.js'),                     // optional: rooms (Play with friends); see Rooms below
   rulesPage: () => ({ sub, body: [nodes or strings] }),
   learnSub, leaveLabel, afterInteractive(app),
   noRobots, noShuffle                                  // hide the Robots or Shuffle row in Settings (Solitaire)
@@ -107,7 +108,10 @@ then neither pans nor taps. A game's stylesheet loads after the shared one, so p
 
 With `?test=1`, `window.__game` gives the play scripts what's on screen and nothing else: `state()` (screen, quality, version,
 interactiveMs, frames, viewport, hand { mode, cardH, indexPx, strip, minStrip, cards: rects }, buttons, info, plates, coach, result,
-versionRect, cornerRects, game: `controller.visible()`, lesson, stats), `handPoint(c)`, `tableRect(c)`, `memory()`, `grab()`,
+versionRect, cornerRects, game: `controller.visible()`, lesson, stats; `coach` has { text, rect, buttons, compact, page, history,
+earlier }, and `coachTab` says Pip is folded to his tab; `actionBar` is the bar's mode or null, and `statusLine` a room's status
+line), `net()` (in a room: what the page recorded since the last call, for `npm run mp`), `pip()` (Pip's box, whether compact, and the boxes of the cards on screen he
+keeps clear of: `coach.boxes()`), `pipSpots()` (each spot's worst cover, for when he folds), `handPoint(c)`, `tableRect(c)`, `memory()`, `grab()`,
 `fast(on)`, `settings(patch)`, `tablePoint(c)` (from `controller.tablePoint(c)` if the game has one, for a card whose centre is
 covered, else the card's centre). `controller.visible()` must never include another seat's hidden cards.
 
@@ -135,24 +139,57 @@ Lesson hooks a game's controller should offer (Crazy Eights' `play.js` shows the
 
 `new Table(stage, quality, options)` holds `atlas`, `deck` (the DeckView), `carpet`, `pillows`, `hand`, `plates`, `seating`.
 `deck.move(i, pose, opts)` flies card `i`; a later `move` or a `deck.set(i, { pos })` stops a flight in progress (the last word wins:
-re-placing cards when the screen turns lands them in their new places), and `deck.stop(i)` stops it where it is.
+re-placing cards when the screen turns lands them in their new places), and `deck.stop(i)` stops it where it is. `move` options
+beyond `duration`, `delay`, `lift`, `easing`, `group`: `spin` (whole turns about the vertical, rounded), `leave` (a card coming off a
+pile stays no lower than the top of the cards it leaves until it's clear of them, then comes down to its path over 2 cm), and `clear`
+(its lowest point stays this much higher at the middle of the way: a card turning over as it crosses the table passes over the piles).
 
-- Seats: `setSeats(n, { direction })`; `seating.place(seat)`, `seating.spot(seat, inset, side)`; seat 0 is you.
+- Seats: `setSeats(n, { direction, me, hand })`; `seating.place(seat)`, `seating.spot(seat, inset, side)`. Offline seat 0 is you; in
+  a room `me` is the seat drawn at the bottom and `hand` (`table.handSeat`) the seat whose cards go to your hand (-1 for a page
+  watching: every seat holds a fan). `deal`, `give` and `play` send `handSeat`'s cards to and from your hand.
+- `swapCards(a, b)`: two cards change places unseen (both face down where you can't tell them apart): each instance takes the other's
+  pose, and the fans and your hand swap the ids. A room swaps a stand-in for the card it stood for when the card is named.
 - Poses (`{ pos, quat, scale, bend, peel }`): `stackPose(n, { spot, up, yaw })`, `fanPose(seat, k, count)`, `playSpot(seat)`,
   `playPose(seat, k, count, { raise, gap, scale })`, `trickPose(seat, k, count, { inset })`, `centrePose(k, count, { z, up, gap })`.
 - Moves (all awaitable): `reset(cards)`, `setFace(card, face | null)`, `shuffle(cards, rng, { show })`, `skipShuffle()`,
-  `deal(order: [[seat, card]], { gap, mine })`, `layFan(seat)`, `give(seat, cards)`, `play(seat, cards, poses, { face, duration,
-  stagger, lift })`, `move(cards, poses | (k, n) => pose, { duration, stagger, lift, flip: 'down' })`, `glow(cards, amount)`.
+  `deal(order: [[seat, card]], { gap, mine })` (your cards fly up into your hand each in its turn of the deal; every card leaves the
+  deck from its top), `layFan(seat)`, `give(seat, cards)`, `play(seat, cards, poses, { face, duration, stagger, lift })` (from a fan
+  a card comes off the top, and several leave as one packet that turns over in the air: `playPacket`), `move(cards, poses | (k, n) =>
+  pose, { duration, stagger, lift, flip: 'down' })` (each card on its own: for cards that can't meet), `glow(cards, amount)`.
+- Moves as one block, so no card passes through another (deal.test.mjs checks them every frame): `collect(cards, poses | (k, n) =>
+  pose, { duration, flip: 'down' })` (a trick to its winner, plays cleared to the middle, the discards made a new stock: up clear of
+  what's near, into a squared block, over as one, down into the poses; cards showing the same back each end in their own pose, so a
+  stock is drawn from its top), `turnBlock(cards, { pivot, axis, angle, duration, lift })`, `spreadFlat([{ i, to }], { duration })`
+  (lying cards slide, each above the ones it lay on while they overlap: choreo.js's `Layers`), `fromTop(fan, leaving)`.
+- `cardsChanged` (a Set of callbacks) and `changed()`: the table shows something new (a deal, a play, a collect, a glow). Pip looks
+  for his spot again.
 - Screen: `project(vec3)`, `cardRect(card) → { x, y, w, h }` (centre), `cardAt(x, y, cards)`.
 - Layout: `applyLayout()` frames the camera on the table, the seats and the play area, leaving room for your hand and (on an upright
   phone) the plates' band; `band()`, `fitPoints()`, `defaultFitPoints()`. Options `fitPoints(table)`, `reserve` (a typical hand size,
   so the camera leaves room for it from the start) and `band(stage)` (a game's own band, for a table with no hand); `setBand(fn)`,
   `setReserveTop(px)` (room under the plates' band on an upright phone, for a game's label there: Guandan's score badge),
-  `setRing(ring, { threshold })`, `setSeats(n)` (the pillows follow). On an upright phone `playSpot()` moves in towards the middle:
+  `setRing(ring, { threshold })`, `setSeats(n)` (the pillows follow). Option `seatAt(seat, seating) → t` places the seats round the
+  ring yourself (a ring parameter, 0 nearest the camera, 0.25 on the left) instead of evenly: Blackjack's arc at the near side with
+  the dealer far. The pillows sit at those places, and the nearest one is left out unless the ring closes; `seatAt` is read each time
+  a spot is asked for, so it may depend on the screen's shape (then rebuild the pillows on `stage.onResize`:
+  `rebuildPillows(seating.n)` when `seating.ringPlaces()` changed). On an upright phone `playSpot()` moves in towards the middle:
   cards already played at a seat don't move by themselves, so re-place them on `stage.onResize` (Big Two's controller does).
 
 `table/layout.js`: `FELT_Y`, `CARD_W`, `CARD_H`, `CARD_T` (live bindings: `setCardSize('bridge' | 'poker')` changes them), `RING`,
 `edge(t, ring)`, `placeSpot(place, n, inset, side, ring)`, `Seating`, `pileY(n)`, `BACK_LAYERS`, `ATLAS_LAYERS`.
+
+## Shows and motion — `cards/`, `render/anim.js`
+
+`cards/shuffle.js`: `shuffleShow(deck, cards, { mode: 'full' | 'quick', show, rng, quality, stage, fx, spot })` for 5-108 cards, one
+pack or two; `show` is `riffle`, `charlier`, `wash`, `strip` (strip and spring), `helix` or `pack` (a new pack's ribbon). Each follows poker's no-crossing rules: cards lying flat keep
+one order wherever they overlap (`choreo.js`'s `Layers`), streams of cards drop by equal distances, blocks move rigidly, and fins about
+one axis meet only on it. Face-up piles turn over as blocks in the gather. `tests/crossings.mjs` is the checker: it models each card as
+a thin box (a bent one as three), and counts cuts, pairs closer than 90% of a card's thickness, and pass-throughs, every frame of a
+stepped clock; `crossings-*.test.mjs` run every show at 52, 54 and 108 cards from squared, rotated and end-of-hand starts, and a skip
+part-way. `node shared/tools/crossings.mjs <show> <count> <start> [mode] [seed]` prints one run.
+
+`render/anim.js`: `tween`, `wait`, `finish(group)`, `resume(group)`, and `skipped(group)`: a skipped show checks it between its steps and
+goes straight to its end.
 
 ## Your hand — `hand/`
 
@@ -161,7 +198,8 @@ cards: [{ x, y, rot, depth }], top }`. Modes: `arc` (one row), `rows2`, `rows3`,
 fall back to rows. The corner index is at least
 12 CSS px and each card shows a strip at least 28 px wide on touch (18 with a mouse); rows are added before either gives.
 
-`hand.js`: `new Hand(stage, deck, root, { columns, sortKeys, columnKey })`. `set(cards)`, `add(cards, { stagger, duration, sort })`,
+`hand.js`: `new Hand(stage, deck, root, { columns, sortKeys, columnKey })`. `set(cards)`, `add(cards, { stagger, delays, duration,
+sort, leave })` (`delays`: each card's own, as the deal's turns give them),
 `remove(cards)`, `clear()`, `setSort('rank' | 'suit' | 'none' | key)`, `setMode(mode)`, `setGroups(groups)` (kept by card, so a play
 leaves the rest in their groups), `select(cards)`,
 `toggle(card)`, `clearSelection()`, `selectedCards()`, `setDim(cards)`, `setGlow(cards)`, `setEnabled(on)`, `setVisible(on)`,
@@ -170,8 +208,9 @@ tap, drag to reorder when the sort is 'none', ← → Space Enter. Callbacks `on
 
 ## The interface — `ui/`
 
-- `actions.js`: `app.actions.ask([{ id, label, sub, kind: 'primary' | 'pass' | 'ghost' | 'suit', disabled, key, onClick }], { info })
-  → Promise<id | null>`, `update(id, patch)`, `setInfo(text)`, `cancel()`, `hide()`. Buttons carry `data-act="<id>"`. The bar sits
+- `actions.js`: `app.actions.ask([{ id, label, sub, kind: 'primary' | 'pass' | 'ghost' | 'suit', disabled, key, onClick }], { info, mode })
+  → Promise<id | null>`, `update(id, patch)`, `setInfo(text)`, `cancel()`, `hide()`, `setStatus(text, { screen })` (a room's status
+  line, above the bar; on an upright phone it hides on your turn; larger and centred on a table screen). Buttons carry `data-act="<id>"`. The bar sits
   above your hand, above `avoidBelow()` (the shell's: your plate on an upright phone) and above every function in the set `avoid`
   (screen y or Infinity): a game adds its own (Shengji's HUD) and deletes it on leaving.
 - `plates.js`: `table.plates.set(seat, { name, color, count, warnAt, role, tag, note, thinking, acting, out, winner })`, `clearNotes()`,
@@ -179,8 +218,8 @@ tap, drag to reorder when the sort is 'none', ← → Space Enter. Callbacks `on
   hides a plate, and it stays hidden through partial updates (thinking, notes) until a `set` with a `name`. Plates keep clear of the
   corner buttons (hidden ones too). `plates.onPlace` is a set of functions called after each placing (a game's label under the band);
   `plates.band.bottom` is the band's foot on an upright phone (0 otherwise), and toasts sit there (`--toast-top` on `#ui`).
-- `result.js`: `showResult(app, { title, sub, rows, why, next, sheet, extra }) → Promise<'next' | 'hidden'>`, `sheetBox({ columns, rows,
-  totals, note })`.
+- `result.js`: `showResult(app, { title, sub, rows, why, next, sheet, extra }) → Promise<'next' | 'hidden'>` (`app.closeResult()` takes
+  the card away: a room does when the next hand starts), `sheetBox({ columns, rows, totals, note })`.
 - `dom.js`: `h(tag, attrs, ...children)`, `toast(text, seconds)`, `announce(text)` (screen readers), `suitHtml`, `GAME`, `SINGLE`,
   `linkRow()`.
 
@@ -207,26 +246,170 @@ iterations, never milliseconds, so a seed always plays the same game.
 ## Lessons and Pip — `tutorial/`
 
 `engine.js`: a lesson is `{ id, title, sub, run: async (lesson) => {} }`. `lesson.say(text | [paragraphs], { buttons: [[label,
-primary]] })`, `lesson.ask(text, options)`, `lesson.quiz(text, options, right, explain)`, `lesson.glow(cards)`, `lesson.unglow()`,
+primary]], extra })`, `lesson.ask(text, options, { right })`, `lesson.quiz(text, options, right, explain)`, `lesson.glow(cards)`, `lesson.unglow()`,
 `lesson.coach`, `lesson.app`, `lesson.game` (set it to the controller the lesson runs). `openLessons(app, LESSONS | { groups: [{ title,
 list }] })`. The lesson ends when `run` returns; throw `Stopped` to leave.
 
-`coach.js`: Pip's bubble, which keeps clear of your hand, the plates, the action bar and `app.avoidRects()`, collapses to a small
-button (placed clear of the same), and shows hints (`showHint(on)`).
+`coach.js`: Pip's bubble. It takes the spot that covers the fewest cards: your hand, the table's cards (face up and glowing count as
+cards, face down a little), and `app.avoidRects()` (`{ left, top, right, bottom, weight }`: weight 1 or more counts as a card); plates
+and the corner buttons count a little, and the action bar is never covered. The spots are a few named ones for the screen's shape and
+every 12 px down each column. When every spot covers a card the bubble goes compact (two lines, More, its buttons); when even that covers
+more than a tenth of one it folds to the Pip tab until a spot comes clear. It's placed again on a resize, a camera move,
+`table.cardsChanged`, and every 700 ms. His buttons go once pressed. ‹ › page through the last 200 things he said in the lesson
+(`startLesson()` starts afresh; the table isn't rewound), and ← → do too while the lesson waits on his Next. The – folds him to the tab
+until it's pressed. `showHint(on)` shows the ? button; `coverage(box, things)` is the score the lessons check uses too.
+
+`npm run lessons` (PROFILE=phone, small-phone, phone-landscape, tablet; lesson ids to run only those) finishes every lesson and measures
+Pip at each thing he says: he may cover no card (a tenth of one when compact), and a covered card is saved as a screenshot. In the
+first lesson it checks Previous: ‹ back to his first words, › to now, ← → on a keyboard.
+
+## Rooms — `net/`
+
+Play with friends: each player on their own device, in a [p3p2](https://github.com/doublependu/p3p2) room that the server's owner made
+for the game's address. `@p3p2/client` 0.2.0 (MIT). A game opts in with `room: () => import('./room.js')` in its definition; the menu
+then has Play with friends, and the pause screen in a room has the room's items.
+
+- `boot.js` (eager, with p3p2's 2 KB entry): `bootNet(app)` at start puts a reloaded page back in its room, or asks Join? for an invite
+  link, and does nothing on an ordinary visit; `getP3P2(app)` (game id `card-<id>`, `OP_VERSION`, no corner button: the panel opens
+  from the menu and the pause screen), `canRoom()` (a secure context, for WebCrypto), `roomSettings(app)`, `seatsOf(def)`.
+- `friends.js`: the Play with friends page: the hub and setup links, a new room's settings (seats, the time to act, robots, hints, the
+  game's own rules) saved as `settings.room`, and Open multiplayer.
+- `state.js` (pure): the room as its log builds it, applied in the log's order on every page: `createNet(settings, game)`,
+  `netApply(net, op, { pid, ts }, { count, game }) → { net, error }`. Ops: `seat`, `leave`, `go`/`stop` (Deal), `screen` (this screen is
+  the table), `dealer` (Deal from my page), `start { no, commits }`, `move { no, k, seat, m }`, `rule { no, k, ev, shown, turn, over,
+  scores }` (every shown card must open its commitment), `refuse`, `ready` (Next hand), `void` (the dealing page went quiet: the hand is
+  dealt again with the same number), `new` (a match once one is over). The match is `game.newMatch(settings)` / `game.addHand(match,
+  scores)` if the game gives them, else `rules/match.js`'s, first to `rules.target`. Also `live`, `seatOf`, `waitingFor`,
+  `nextHandAt`, `nextNo`, `canDeal`, `waitingOnDealer`, `sanitize`.
+- `commit.js`, `seal.js` (from poker): a salted SHA-256 commitment per deck place, checked as each card is shown; each page's P-256 key
+  as a player value, and AES-GCM sealing of what each page may see.
+- `alias.js`, `mask.js`, `diff.js` (pure): each page holds a masked state, the full state's shape with every card it can't see replaced
+  by a stand-in (a real id of a hidden card from the same pack). `Aliases` keeps each viewer's stand-ins (`hide`, `reveal`, `of`,
+  `list`, `take` → the swaps since the last update); `startViews`, `maskUpdate` → { swaps, events, ops, hash }, `applyUpdate(game,
+  last, update)` (null if it doesn't hash as the dealing page's); `diff`, `patch`, `hashOf`.
+- `referee.js` (pure): the dealing page's hand: `Referee.deal(game, { options, dealer, rng, no })` shuffles and commits, `first()` and
+  `rule(move)` give each ruling's public part and one update per viewer (each names its hand `no`, deal `c`, ruling `k` and viewer
+  `v`), `whole(v)`, `view(seat)` (a robot's), `toJSON()` / `Referee.from()` (kept in sessionStorage, so a reloaded dealing page carries on).
+- `status.js` (pure): `statusLine(x) → { text, key }`: what the table waits for.
+- `room-page.js`: `RoomPage`, the controller `app.play` runs in a room. Every page applies the log, draws its own masked state through
+  the game's controller, swaps stand-ins as cards are named, asks you on your turn, and skips to now when it's behind (in the background,
+  more than six updates waiting, one 8 s late, or a state that doesn't hash). The dealing page (the table screen, else whoever pressed
+  Deal from my page, else the p3p2 host, else anyone here) deals, rules on each move, plays the robots and any player whose clock ran
+  out or who is away ("Robot playing for Ada"; their next move takes the seat back), and seals each page its update (`sendEach` on
+  `upd`; a page that lacks its state asks on `catch`). A hand waiting 30 s on a quiet dealing page is cancelled and dealt again.
+
+A game's `src/room.js` (Crazy Eights' is the example):
+
+```js
+export const ROOM = {
+  seats: { min, max },
+  cardKeys: new Set([...]),      // the state's and events' keys holding a card or a list of cards
+  historyKeys: new Set([...]),   // keys holding a record of what happened (no stand-in is swapped there)
+  cards(options), create(options, rng, { deck, dealer }), apply(state, move, rng), legal(state, seat), view(state, seat),
+  turn(state), over(state), scores(state),
+  holds(state, seat),            // the seat's own hand: all a seat may be shown beyond what everyone is
+  faceUp(state),                 // the cards lying face up now: all everyone may be shown
+  hidden(state, v),              // the cards viewer v can't see at the deal, in the deal's order
+  see(event, v, aliases),        // aliases.reveal(v, card) for what the event shows v; aliases.hide(v, cards) for cards put face down again
+  mask(state, v, aliases),       // the state as v's page holds it (aliases.list / aliases.of for what it can't see)
+  maskEvent(event, v, aliases)   // the event as v's page is told it
+};
+export const options = (settings) => ({ ... });   // the game's options for a room's settings
+export async function controller(app, page) {}    // the game's controller in room mode (room-page.js lists what it gives)
+export const verb = 'play';                       // optional: "Ada to play"
+```
+
+`tests/room-props.mjs`'s `roomProperties(ROOM, { hands, options, seed })` checks a game's room.js over many random hands: nothing
+leaks (renaming what a viewer can't tell apart changes nothing it's sent; what everyone is shown lies face up; what a seat is shown
+beyond that is in its hand; a masked state names only cards face up or in your hand), your choices on your page are the moves the
+dealing page accepts, and every page rebuilt from its updates is the dealing page's. `tests/room-state.test.mjs` plays the log and the
+referee without a server; `npm run mp` plays two rooms on a real one and checks every page's drawing, hands and frames.
+
+### Races — `net/race.js`, `net/race-page.js`
+
+A patience game's room is a race: a game's `room.js` with `export const kind = 'race'` gets `RacePage` instead of `RoomPage`, and its
+definition sets `race: true` (the menu says Race your friends). Everyone plays the same deal from its number, each pressing Start when
+ready; the time is the server's, from your `begin` to your `result`, and doesn't stop for a pause.
+
+- `race.js` (pure): `createRace(settings, game)`, `raceApply(net, op, { pid, ts }, game) → { net, error }`. Ops: `name`, `race { no,
+  mode, seed }` (anyone starts the next one; the log's order settles two at once; a new room's host starts race 1), `begin { no }`,
+  `result { no, won, score, moves }` (moves: the game's encoded trail, undos included), `rank { by: 'time' | 'score' }`, `hints { on }`.
+  Every page replays each result on the deal (`checkResult`): a move that isn't legal, a win the moves don't reach, or a score above what
+  the moves make at any time in the last `LATE_RESULT_S` (30 s, for a result a dropped connection held back) takes it off the board, with
+  its reason. `board(net, race, { live, now, here })` orders it: wins by time, then the rest by score (or every finisher by score), racers
+  still going (presence: `{ no, home, moves }`), then results taken off. The moves of races a dozen back leave the state.
+- `race-page.js`: `RacePage`. The race card between races and at your end (the board, Start, the next race: any mode, the ranking); while
+  you race, the status line carries the others' progress. A reload carries on from your moves (kept in sessionStorage). A result for your
+  page from elsewhere stops your race there. The pause screen gives up the race or turns the room's hints on or off.
+
+A race game's `src/room.js` (Solitaire's is the example):
+
+```js
+export const kind = 'race';
+export const RACE = {
+  modes: [{ id, label }], total,          // total: the cards that go home (52)
+  optionsOf(mode), seedOk(mode, seed), pickSeed(mode, rng, recent), winnable(mode, seed),
+  start(mode, seed) → state, apply(state, move) → { state, error }, won(state), home(state),
+  score(state, seconds, won, trail),      // trail: every move and undo (Spider's undo costs a point)
+  label(race),                            // "Race 3: draw 1, deal 48211"
+  encode(trail) → text, decode(text) → trail   // about four characters a move: it goes in the room's log
+};
+export async function controller(app, page) {}   // the game's controller; RacePage calls its race(r) (below)
+```
+
+The game's definition names the rule setting whose values are the race's mode ids as `raceKey` (Spider: `'suits'`); without one it is
+`'draw'` (Solitaire). The room page offers it as the first race's mode.
+
+The controller's `race({ no, seed, mode, options, label, beginAt, now, hints, trail, onMove(trail, state), onEnd(out) })` plays the deal
+on the server's clock, calls `onMove` after every move and undo, and `onEnd({ won, trail, score })` the moment the race ends (before any
+win flourish), then resolves with the same; `command('abort')` ends it at once with `{ aborted: true }`.
+
+## Patience — `patience/`
+
+The pieces Klondike and Spider share. Every piece takes the game's `faceOf(card)` (one pack: the card; two packs: `card % 54`); the
+rules, solver and deals stay in each game.
+
+- `layout.js`: `tableau({ width, height, safe, columns, minDepth, gap })` → the region, `top[n]` and `cols[n]` (a row of places over the
+  columns), `colTop`, `bottom`, the camera's `band` and `pitch`, `cardPx`; `gap` sets the columns closer (Spider's ten: 0.06 of a card's
+  width against Klondike's 0.12); `spacing(down, up, top, bottom)` closes a column up so it never runs off the screen; `reserves`,
+  `framePoints`, `ringFor`, the gaps, and `INDEX_SHARE` / `BIG_INDEX_SHARE` (the corner index's height as a share of a card's, to check a
+  layout reads at 12 px).
+- The big index: `table.atlas.setBigIndex(on, showing)` redraws the faces with the index only, large (`faces.js`: the rank and its suit
+  side by side, 30% of the card's height), for a screen where the jumbo index would read under 12 px. Spider turns it on for a phone's ten
+  columns and off when it leaves; any game can, as `setFourColor` does for the four-colour deck.
+- `solver.js`: `solverHost(load, worker, { limitMs, budget, pageBudget })`: the game's `decide` in its worker, or on the page with
+  `pageBudget` (no worker, or one that didn't answer within `limitMs`). The robots' host (`bots/host.js`) takes a third argument to
+  `decide(view, ctx, localCtx)` for that.
+- `view.js`: `PatienceView`, which a game subclasses with `layout(dims)`, `poses(state, L)`, `spot(L, name)` and `places(L, state, marks)`
+  (outline marks `SLOT`: plain, ace, turn, done, king). It frames the camera, sizes the pillows, draws the outlines in one mesh, and gives
+  `column(col, down, i)`, `columnLanding`, `slotRect(name)`, `sync(state, { moving, duration, stagger, lift, instant, order })`,
+  `marks(state, { glow })`, `floorAt(x, y)`, `put()`, `jitter(c)`, `RAISE`.
+- `input.js`: `pressOnTable(ctl, x, y, e)` (a press on a card is a tap or a drag: the controller's `hit`, `tap`, `dragStart`, `dragMove`,
+  `dragEnd`, `dragCancel`), `bestPlace(moves, rank)` (a tap's move).
+- `drag.js`: `new Drag(view, hit, x, y, moves)`, `move(x, y)`, `drop(place) → move | null` (the nearest legal place within 1.6 cards; a
+  column takes a drop anywhere along it).
+- `history.js`: `History` (`push(state, move)`, `undo()`, `moves`, `trail` with `UNDO`), `replay(state, trail, apply)`.
+- `auto.js`: `autoComplete(ctl, next)`. `flourish.js`: `cascade(table, order, box)`, `skipCascade()`.
+- `stats.js`: `recordGame(mode, { won, score, seconds, moves, deal, random, home })`, `recentGames()`, `modeStats(modes)`,
+  `modeRows(stats, [[mode, label]], clock)`. `solverHost` (above) → `{ solve(state), dispose() }`.
 
 ## The build — `vite.js`
 
 `makeConfig({ id, title, pinyin, chinese, tagline, accent, port, versionCorner: 'top-left' | 'bottom-left' })`: injects the loading
 screen (`loading.html`) with the title (the English name: Fight the Landlord, not Dou Dizhu), the line under it (`pinyin chinese ·
 tagline`, or the tagline alone; the menu shows the same), the fork and Maize.Live links and the `v.<4-char commit>` tag, defines
-`__SINGLE__` and `__GAME__`, splits `tutorial`, `bots` and `lessons` into lazy chunks, writes `dist/_headers`, and with `--mode single`
+`__SINGLE__` and `__GAME__`, splits `tutorial`, `bots`, `lessons`, a room's code (`net/` but its boot, each game's `room.js`, and
+p3p2's own lazy parts) into lazy chunks, serves every game with the CSP `cspFor()` (`connect-src 'self' https: wss:`, for anyone's p3p2
+server), keeps `@p3p2/client` out of Vite's dependency optimising, writes `dist/_headers`, and with `--mode single`
 builds the one-file download into `dist/<id>.html`.
 
 ## Tools — `tools/`
 
 Run from a game's folder through its `package.json` scripts: `check-budget` (260 KB gzip before play), `check-dist` (the single file,
 the version, no outside requests, the links), `predeploy`, `perf`, `loadtime`, and `play/`: `run` (`npm run play -- <strategy> <level>
-<hands> [profile]`), `lessons`, `viewports`, `look`, `reel`. `play/lib.mjs` serves `dist/` as Cloudflare would and drives Chrome;
+<hands> [profile]`), `lessons`, `viewports`, `look`, `reel`, `mp` (`npm run mp -- [handsA] [handsB]`: two rooms on a local p3p2 server
+in Docker, `p3p2/p3p2:0.2.0`, played through the interface with the game's Solid strategy; for a race game, `npm run mp -- [races]`:
+three racers, a reload, giving up and a forged result; see Rooms), and `tamper(op)` in the test hook (an op sent as this page). `play/lib.mjs` serves `dist/` as Cloudflare would and drives Chrome;
 recordings go to the main checkout's `recordings/<id>/` (git ignores it). From the root: `npm run dev -- <id>`, `npm run build`
 (every game), `npm test`, `npm run deploy` (every game with a `wrangler.jsonc`; `-- --dry-run` to check).
 
@@ -242,6 +425,10 @@ export async function start(game, lib) {}                // optional: from the m
 export function myTurn(s) {}                             // optional: when to call a strategy (default: s.game.myTurn)
 export function dealt(s) {}                              // optional: the deal is down (viewports and look wait for it; default: cards in your hand)
 export async function viewportProblems(game, s, lib) {}  // optional: the game's own layout checks, as a list of problems
+export function handOver(s) {}                           // optional: a game with no result card between hands (Blackjack): the hand's
+export async function nextHand(game, lib) {}             //   line when it's over, and how to go on (npm run play counts hands by them)
+export const MP = { rules: {}, minutesPerHand: 1, hands: { A: 20, B: 12 } };  // optional: npm run mp's room rules, time a hand and the
+                                                         //   rooms' hands when none are given (Go Fish: the quick ending, 6, 11 and 8)
 ```
 
 `s` is `window.__game.state()`; `lib` is `shared/tools/play/lib.mjs`: `tapCard(game, c)`, `tapTableCard(game, c)`, `tapAt(game, x,

@@ -9,7 +9,9 @@ export class ActionBar {
     this.info = h('div', { class: 'act-info', 'aria-live': 'polite' });
     this.row = h('div', { class: 'act-row' });
     this.el.append(this.info, this.row);
-    root.append(this.el);
+    // A room's status line: what the table waits for, above the bar (on an upright phone it hides on your turn)
+    this.statusEl = h('div', { class: 'status-line', hidden: true, role: 'status', 'data-status': '' });
+    root.append(this.el, this.statusEl);
     this.hand = hand;
     this.stage = stage;
     this.buttons = new Map();
@@ -58,6 +60,14 @@ export class ActionBar {
     if (patch.disabled !== undefined) b.el.disabled = !!patch.disabled;
   }
 
+  /** The room's status line; null hides it. `screen`: this page is the table screen, read from across the room */
+  setStatus(text, { screen = false } = {}) {
+    this.statusEl.hidden = !text;
+    if (text && this.statusEl.textContent !== text) this.statusEl.textContent = text;
+    this.statusEl.classList.toggle('table-screen', !!text && screen);
+    this.placeStatus();
+  }
+
   setInfo(text) {
     this.info.textContent = text ?? '';
     this.info.hidden = !text;
@@ -85,6 +95,7 @@ export class ActionBar {
     this.mode = null;
     this.row.replaceChildren();
     this.buttons.clear();
+    this.placeStatus();
   }
 
   key(e) {
@@ -102,9 +113,26 @@ export class ActionBar {
 
   /** Sits just above the hand's band */
   place() {
-    if (this.el.hidden || !this.stage) return;
+    if (this.el.hidden || !this.stage) { this.placeStatus(); return; }
     let top = Math.min(this.hand ? this.hand.bandTop() : this.stage.height - 20, this.avoidBelow?.() ?? Infinity);
     for (const f of this.avoid) top = Math.min(top, f() ?? Infinity);
     this.el.style.bottom = `${Math.max(8, this.stage.height - top + 4)}px`;
+    this.placeStatus();
+  }
+
+  /** The status line sits above the bar, or where the bar would be */
+  placeStatus() {
+    const el = this.statusEl;
+    if (!el || el.hidden || !this.stage) return;
+    const portrait = this.stage.height > this.stage.width * 1.05;
+    el.classList.toggle('quiet', portrait && this.mode === 'turn' && !this.el.hidden);
+    let bottom;
+    if (!this.el.hidden) bottom = this.stage.height - this.el.getBoundingClientRect().top + 6;
+    else {
+      let top = Math.min(this.hand ? this.hand.bandTop() : this.stage.height - 20, this.avoidBelow?.() ?? Infinity);
+      for (const f of this.avoid) top = Math.min(top, f() ?? Infinity);
+      bottom = this.stage.height - top + 4;
+    }
+    el.style.bottom = `${Math.max(8, Math.round(bottom))}px`;
   }
 }

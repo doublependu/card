@@ -94,11 +94,16 @@ export function placeSpot(place, n, inset = 0, side = 0, ring = RING) {
 
 /** Seats → visual places. `me` is the seat drawn nearest the camera (0 offline). */
 export class Seating {
-  constructor(n, { direction = 'cw', me = 0, ring = RING } = {}) {
+  /**
+   * `at`: optional (seat, seating) → the seat's place round the ring as a ring parameter (0-1, 0 nearest the camera), for a game whose
+   * seats aren't spaced evenly (Blackjack's arc at the near side, the dealer at the far end). Without it, places are evenly spaced.
+   */
+  constructor(n, { direction = 'cw', me = 0, ring = RING, at = null } = {}) {
     this.n = n;
     this.direction = direction;
     this.me = me;
     this.ring = ring;
+    this.at = at;
   }
 
   /** The visual place of a seat: 0 nearest you, then clockwise seen from above */
@@ -109,7 +114,13 @@ export class Seating {
 
   /** A spot at a seat: see placeSpot */
   spot(seat, inset = 0, side = 0) {
+    if (this.at) return placeSpot(this.at(seat, this), 1, inset, side, this.ring);
     return placeSpot(this.place(seat), this.n, inset, side, this.ring);
+  }
+
+  /** Each seat's place as a ring parameter, when the game places them (at); else null */
+  ringPlaces() {
+    return this.at ? Array.from({ length: this.n }, (_, s) => (((this.at(s, this) % 1) + 1) % 1)) : null;
   }
 
   /** Which way the seat sits from you on screen: 'bottom', 'left', 'top' or 'right' (for the name plates) */

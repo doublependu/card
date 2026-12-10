@@ -110,7 +110,8 @@ function refill(state, rng, events) {
   const top = state.discard.pop();
   state.stock = rng ? shuffle(state.discard, rng) : state.discard.slice().reverse();
   state.discard = [top];
-  events.push({ type: 'refill', count: state.stock.length });
+  // `cards`: the new stock, top first (a room's dealing page gives them new stand-ins; pages are told only the count)
+  events.push({ type: 'refill', count: state.stock.length, cards: state.stock.slice() });
 }
 
 function drawOne(state, seat, rng, events) {

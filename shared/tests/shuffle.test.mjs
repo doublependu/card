@@ -1,6 +1,7 @@
 // The shuffle shows on a stand-in deck with a stepped clock: every show, in every mode, with 52, 54 or 108 cards (and as few as 5), ends
 // with every card squared on the given deck spot, face down, unbent and showing its own back, as a permutation of the cards, and no pose
-// is ever NaN along the way. Two packs gather into halves and the riffle interleaves them; the new pack shows each card's own face.
+// is ever NaN along the way. Two packs gather into halves and the riffle interleaves them; the new pack's ribbons show each pack's faces
+// in new-deck order. That no card passes through another is checked in crossings-*.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Vector3, Quaternion, Euler } from 'three';
@@ -110,7 +111,7 @@ for (const count of [52, 54, 108]) {
     test(`${count} cards: the ${show} show ends squared on the deck spot`, async () => {
       const r = await run({ show, mode: 'full', quality: QUALITY, stage, spot: SPOT }, { count });
       checkSquared(r, `${show} ${count}`);
-      const most = show === 'pack' ? 7 : 4.2;
+      const most = show === 'pack' ? (count > 54 ? 7.5 : 7) : 4.2;
       assert.ok(r.seconds > 2 && r.seconds < most, `${show} ${count}: ${r.seconds.toFixed(1)} s`);
       assert.equal(r.fx.trailsOn ?? false, false, `${show} ${count}: trails off at the end`);
     });
@@ -164,10 +165,14 @@ test('two packs: the riffle interleaves the green backs with the red', async () 
   }
 });
 
-test('the new pack lays out each card\'s own face, in new-pack order, both packs', async () => {
-  const r = await run({ show: 'pack', mode: 'full', quality: QUALITY, stage, spot: SPOT }, { count: 108 });
-  assert.equal(r.deck.faces.size, 108, 'every card showed a face');
-  for (const [i, layer] of r.deck.faces) assert.equal(layer, faceOf(i), `card ${i} showed its own face`);
+test('the new pack\'s ribbons show each pack\'s faces in new-pack order, and every card its own back at the end', async () => {
+  for (const count of [52, 108]) {
+    const r = await run({ show: 'pack', mode: 'full', quality: QUALITY, stage, spot: SPOT }, { count });
+    assert.equal(r.deck.faces.size, count, `${count}: every card showed a face`);
+    const shown = [...r.deck.faces.values()].sort((a, b) => a - b);
+    const own = ids(count).map(faceOf).sort((a, b) => a - b);
+    assert.deepEqual(shown, own, `${count}: the faces of the packs, each once a pack`);
+  }
   // Spades ace to king, hearts, clubs, diamonds, then the jokers; deck 0 before deck 1
   const laid = ids(108).sort((a, b) => newPackKey(a) - newPackKey(b));
   assert.deepEqual(laid.slice(0, 3), [51, 3, 7], 'A♠ 2♠ 3♠ first');

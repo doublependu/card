@@ -1,0 +1,20 @@
+/* Go Fish: large, plain text for the children who play it. The plate you can ask lights up; the asks log sits top left, clear of the plates (play.js places it). */
+.plate .act { font-size: 14px; font-weight: 700; white-space: normal; overflow: visible; }
+.plate.askable { cursor: pointer; box-shadow: 0 0 0 3px #2f86a8, 0 4px 14px rgba(47, 134, 168, .45); animation: askable 1.4s ease-in-out infinite; }
+.plate.askable:hover { transform: translateY(-2px); }
+@keyframes askable { 50% { box-shadow: 0 0 0 5px #2f86a8, 0 4px 18px rgba(47, 134, 168, .6); } }
+@media (prefers-reduced-motion: reduce) { .plate.askable { animation: none; } }
+.asks-log { position: absolute; left: calc(10px + var(--safe-l, 0px)); top: calc(10px + var(--safe-t, 0px)); max-width: min(46vw, 300px); padding: 8px 12px; border-radius: 12px; background: rgba(255, 252, 244, .9); box-shadow: 0 2px 10px rgba(60, 40, 15, .25); font-size: 15px; line-height: 1.35; color: #2a241c; pointer-events: none; z-index: 2; }
+.asks-log b { display: block; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: #6b5f4c; }
+.asks-log .got { color: #1e6a3a; font-weight: 600; }
+@media (max-width: 480px) { .asks-log { font-size: 13px; max-width: 58vw; padding: 6px 9px; } }
+/* Upright phones: narrower plates, so five fit across (or in two rows), and the asks log smaller */
+@media (orientation: portrait) and (max-width: 480px) {
+  .plate { max-width: 112px; }
+  .plate .act { font-size: 13px; }
+}
+/* Phones on their side: the asks log small, so it fits in a corner */
+@media (max-height: 480px) and (orientation: landscape) {
+  .asks-log { font-size: 11.5px; line-height: 1.25; padding: 4px 8px; max-width: 220px; }
+  .asks-log b { font-size: 10px; }
+}

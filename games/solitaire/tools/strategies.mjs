@@ -34,6 +34,9 @@ async function drag(game, from, to) {
     const send = (type, x, y) => game.cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
     await send('touchStart', from.x, from.y);
     for (let k = 1; k <= steps; k++) await send('touchMove', from.x + ((to.x - from.x) * k) / steps, from.y + ((to.y - from.y) * k) / steps);
+    // A finger stops on the place before it lifts: lifted mid-flight, Chrome reads a fling and swallows the next tap (on Hint, say)
+    await game.page.waitForTimeout(120);
+    await send('touchMove', to.x, to.y);
     await send('touchEnd');
   } else {
     await game.page.mouse.move(from.x, from.y);

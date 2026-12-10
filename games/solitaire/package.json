@@ -14,6 +14,7 @@
     "bake": "node tools/bake-seeds.mjs",
     "play": "node ../../shared/tools/play/run.mjs",
     "lessons": "node ../../shared/tools/play/lessons.mjs",
+    "mp": "node ../../shared/tools/play/mp.mjs",
     "viewports": "node ../../shared/tools/play/viewports.mjs",
     "perf": "node ../../shared/tools/perf.mjs",
     "loadtime": "node ../../shared/tools/loadtime.mjs",

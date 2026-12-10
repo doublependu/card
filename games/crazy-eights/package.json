@@ -17,7 +17,8 @@
     "perf": "node ../../shared/tools/perf.mjs",
     "loadtime": "node ../../shared/tools/loadtime.mjs",
     "look": "node ../../shared/tools/play/look.mjs",
-    "reel": "node ../../shared/tools/play/reel.mjs"
+    "reel": "node ../../shared/tools/play/reel.mjs",
+    "mp": "node ../../shared/tools/play/mp.mjs"
   },
   "dependencies": {
     "@card/shared": "*"

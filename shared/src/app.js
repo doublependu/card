@@ -11,6 +11,7 @@ import { attachInput } from './render/view-control.js';
 import { loadSave, loadSettings, saveSettings, resetSave } from './save.js';
 import { CHOICES, saveChoice } from './quality.js';
 import { DIFFICULTIES, ROBOTS, YOU } from './bots/robots.js';
+import { bootNet } from './net/boot.js';
 
 export async function startApp(game, { quality, progress, started, test, version }) {
   const canvas = document.getElementById('scene');
@@ -161,14 +162,20 @@ export class App {
     this.table.plates.hideAll();
     this.table.pillows.colour?.(Object.fromEntries(ROBOTS.slice(0, 5).map((r, k) => [k + 1, r.look.body])));
     const items = this.def.menu(this);
-    // A game known by a Chinese name shows it (pinyin, then characters) at the start of the line under its English title
-    const native = [GAME.pinyin, GAME.chinese && h('span', { lang: 'zh' }, GAME.chinese)].filter(Boolean);
-    const sub = native.length ? h('span', {}, h('b', { class: 'aka' }, native[0], native[1] ? ' ' : null, native[1]), ' · ', this.def.tagline) : this.def.tagline;
+    // A game known by a Chinese name shows it (pinyin, then characters) at the start of the line under its English title; one with
+    // several (Tractor) shows them on a line of their own, as the loading screen does
+    const name = ({ name: n, chinese }) => h('b', { class: 'aka' }, n, n && chinese ? ' ' : null, chinese ? h('span', { lang: 'zh' }, chinese) : null);
+    const aka = GAME.aka ?? [];
+    const sub = aka.length
+      ? h('span', {}, h('span', { class: 'akas' }, ...aka.flatMap((a, k) => (k ? [' · ', name(a)] : [name(a)]))), this.def.tagline)
+      : GAME.pinyin || GAME.chinese ? h('span', {}, name({ name: GAME.pinyin, chinese: GAME.chinese }), ' · ', this.def.tagline) : this.def.tagline;
     const box = h('div', { class: 'box' },
       this.header(GAME.title, sub),
       h('div', { class: 'stack-list' },
         ...items.map((it, i) => h('button', { class: `big${i === 0 ? ' primary' : ''}`, 'data-go': it.id, onclick: it.onClick },
           h('span', {}, h('b', {}, it.title), it.sub ? h('small', {}, it.sub) : null), h('span', { class: 'right' }, it.right ?? '▶'))),
+        this.def.room ? h('button', { class: 'big', 'data-go': 'friends', onclick: () => this.friends() },
+          h('span', {}, h('b', {}, this.def.race ? 'Race your friends' : 'Play with friends'), h('small', {}, this.def.race ? 'The same deal for everyone, each on their own phone or computer' : 'Each on their own phone or computer, in a room')), h('span', { class: 'right' }, '⇄')) : null,
         h('button', { class: 'big', 'data-go': 'learn', onclick: () => this.learn() },
           h('span', {}, h('b', {}, 'Learn'), h('small', {}, this.def.learnSub ?? 'The rules and strategy, with Pip the coach')), h('span', { class: 'right' }, '?')),
         h('div', { class: 'row' },
@@ -177,6 +184,17 @@ export class App {
           h('button', { class: 'chip-btn', 'data-go': 'stats', onclick: () => this.stats() }, 'Stats'))),
       linkRow());
     this.show('menu', box);
+  }
+
+  /** Play with friends: what a room needs, a new room's settings, and p3p2's panel */
+  async friends() {
+    try {
+      const { openFriends } = await import('./net/friends.js');
+      openFriends(this);
+    } catch (error) {
+      console.error(error);
+      toast('That page couldn’t load. Reload to try again.');
+    }
   }
 
   /** The first menu item: the game's Play */
@@ -220,14 +238,23 @@ export class App {
     this.game?.pause?.();
     this.table.skipShuffle();
     const lesson = !!this.lesson;
+    // In a room the table carries on: the room's own items (Deal from my page, This screen is the table, a seat) and the multiplayer panel
+    const room = this.game?.mode === 'room';
+    const roomItems = room ? [
+      ...this.game.pauseItems().map(([label, act, note, go]) => h('button', { class: 'big', 'data-go': go, onclick: () => { this.resume(); act(); } },
+        h('span', {}, h('b', {}, label), note ? h('small', {}, note) : null))),
+      h('button', { class: 'big', 'data-go': 'panel', onclick: () => { this.resume(); import('./net/boot.js').then((m) => m.getP3P2(this).open()); } },
+        h('span', {}, h('b', {}, 'Invite, chat and players'), h('small', {}, 'The multiplayer panel')))
+    ] : [];
     this.show('paused', h('div', { class: 'box' },
-      this.header('Paused', 'The robots will wait.'),
+      this.header('Paused', room ? this.game.pauseSub() : 'The robots will wait.'),
       h('div', { class: 'stack-list' },
         h('button', { class: 'big primary', 'data-go': 'resume', onclick: () => this.resume() }, h('b', {}, 'Resume'), h('span', { class: 'right' }, 'Esc')),
+        ...roomItems,
         h('button', { class: 'big', 'data-go': 'settings', onclick: () => this.settings(() => this.pauseAgain()) }, h('b', {}, 'Settings')),
         h('button', { class: 'big', 'data-go': 'rules', onclick: () => this.rules(() => this.pauseAgain()) }, h('b', {}, 'Rules')),
         this.game?.sheet ? h('button', { class: 'big', onclick: () => this.openSheet(() => this.pauseAgain()) }, h('b', {}, 'Score sheet')) : null,
-        h('button', { class: 'big', 'data-go': 'leave', onclick: () => this.leaveTable() }, h('b', {}, lesson ? 'Leave the lesson' : this.def.leaveLabel ?? 'Leave the table'))),
+        h('button', { class: 'big', 'data-go': 'leave', onclick: () => this.leaveTable() }, h('b', {}, lesson ? 'Leave the lesson' : room ? 'Leave the room' : this.def.leaveLabel ?? 'Leave the table'))),
       linkRow()));
   }
 
@@ -367,6 +394,8 @@ export class App {
   afterInteractive() {
     this.table.atlas.fillIdle();
     this.def.afterInteractive?.(this);
+    // Back into a room after a reload, or Join? for an invite link (nothing at all on an ordinary visit)
+    bootNet(this);
   }
 
   // --- for the play scripts: what's on screen, never another seat's cards ---
@@ -394,9 +423,14 @@ export class App {
           } : null,
           buttons: [...app.actions.buttons.values()].map((b) => ({ id: b.id, label: b.el.querySelector('.lbl').textContent, sub: b.el.querySelector('small')?.textContent ?? '', disabled: b.el.disabled, rect: rect(b.el) })),
           info: app.actions.el.hidden ? '' : app.actions.info.textContent,
+          actionBar: app.actions.el.hidden ? null : app.actions.mode,
+          statusLine: app.actions.statusEl.hidden ? null : app.actions.statusEl.textContent,
           plates: app.table.plates.els.map((el, seat) => (el.hidden ? null : { seat, text: el.textContent, rect: rect(el) })).filter(Boolean),
-          coach: app.coach && !app.coach.el.hidden ? { text: app.coach.el.textContent, rect: rect(app.coach.el), buttons: [...app.coach.el.querySelectorAll('[data-coach-btn],[data-answer]')].map((b) => b.textContent) } : null,
-          coachMini: app.coach ? !app.coach.mini.hidden : false,
+          coach: app.coach && !app.coach.el.hidden ? {
+            text: app.coach.el.textContent, rect: rect(app.coach.el), buttons: [...app.coach.el.querySelectorAll('[data-coach-btn],[data-answer]')].map((b) => b.textContent),
+            compact: app.coach.el.classList.contains('compact'), page: app.coach.index, history: app.coach.history.length, earlier: app.coach.el.classList.contains('past')
+          } : null,
+          coachTab: app.coach ? !app.coach.tab.hidden : false,
           result: document.querySelector('.result-card') ? { text: document.querySelector('.result-card').textContent } : null,
           versionRect: rect(document.getElementById('version')),
           cornerRects: [app.pauseBtn, app.zoomBtn, app.sheetBtn, app.coach?.hintBtn].filter((b) => b && !b.hidden).map(rect),
@@ -405,6 +439,14 @@ export class App {
           stats: loadSave().stats
         };
       },
+      /** In a room: what this page recorded since the last call (updates received, its hand at each ruling, what it dealt), or null */
+      net: () => app.game?.takeTest?.() ?? null,
+      /** In a room: submits an op to the room's log as this page, as a page altered in its developer tools could (mp's forged result) */
+      tamper: (op) => app.game?.room?.log.submit(op) ?? false,
+            /** Pip's bubble and the boxes of the cards on screen it keeps clear of (coach.js), or null before Pip has loaded */
+      pip: () => app.coach?.boxes() ?? null,
+      /** Why Pip folded: each spot's worst cover */
+      pipSpots: () => app.coach?.explain() ?? null,
       /** A point to click on card `c` in your hand (CSS px), or null */
       handPoint: (c) => app.table.hand.tapPoint(c),
       /** A table card's screen rectangle (for cards the game shows face up on the table) */

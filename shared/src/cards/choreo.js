@@ -1,10 +1,11 @@
 // The choreography toolkit for the shuffle shows: paths (Bézier, arcs), damped springs that overshoot, stagger and time-warp helpers,
-// a stage frame (where a show plays, tilted towards the camera) and drive(), which poses every card from one tween. deck.move() stays for
-// single cards; a show that moves every card at once (up to 108) on paths of its own uses drive(), which costs one tween instead of 108.
+// a stage frame (where a show plays, tilted towards the camera), drive(), which poses every card from one tween, and Layers, which keeps
+// cards lying flat from passing through each other (from poker's plan 2). deck.move() stays for single cards; a show that moves every
+// card at once (up to 108) on paths of its own uses drive(), which costs one tween instead of 108.
 
 import { Vector3, Quaternion, Matrix4, MathUtils } from 'three';
 import { tween, ease } from '../render/anim.js';
-import { FELT_Y, CARD_T } from '../table/layout.js';
+import { FELT_Y, CARD_T, CARD_W, CARD_H } from '../table/layout.js';
 
 export const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 /** t mapped from [a, b] to [0, 1], clamped (an empty window is a step at a) */
@@ -118,3 +119,85 @@ export const AXIS_X = new Vector3(1, 0, 0);
 export const AXIS_Y = new Vector3(0, 1, 0);
 export const AXIS_Z = new Vector3(0, 0, 1);
 export const lerp = MathUtils.lerp;
+
+/**
+ * Whether two cards lying flat overlap, seen from above (their own up): centres, yaws (about the up) and scales; `pad` widens both.
+ * Separating axes: the four edges' directions.
+ */
+export function footprintsOverlap(ax, az, ayaw, as, bx, bz, byaw, bs, pad = 0) {
+  const dx = bx - ax, dz = bz - az;
+  const reach = CARD_H * Math.max(as, bs) + 2 * pad;
+  if (dx * dx + dz * dz > reach * reach * 1.3) return false;
+  const ac = Math.cos(ayaw), asn = Math.sin(ayaw), bc = Math.cos(byaw), bsn = Math.sin(byaw);
+  // A card's local x on the carpet is (cos, -sin), its local z (sin, cos)
+  const axes = [[ac, -asn], [asn, ac], [bc, -bsn], [bsn, bc]];
+  const aw = (CARD_W / 2) * as + pad, ah = (CARD_H / 2) * as + pad, bw = (CARD_W / 2) * bs + pad, bh = (CARD_H / 2) * bs + pad;
+  for (const [x, z] of axes) {
+    const ra = aw * Math.abs(ac * x - asn * z) + ah * Math.abs(asn * x + ac * z);
+    const rb = bw * Math.abs(bc * x - bsn * z) + bh * Math.abs(bsn * x + bc * z);
+    if (Math.abs(dx * x + dz * z) > ra + rb) return false;
+  }
+  return true;
+}
+
+/**
+ * Layers for cards lying flat in a frame (face up or down, turned only about its up), such as a wash on the carpet. Each frame:
+ *   - heights from overlaps: every card goes at least a card's thickness above every card under it that it overlaps;
+ *   - order changes: two cards change places only while they don't overlap, so a card heading under another waits until it's clear
+ *     (as in a real wash).
+ * `ids`: the cards, bottom first. Costs one pass over the pairs a frame (5,778 for 108 cards).
+ */
+export class Layers {
+  constructor(ids, { pad = 0.0015, gap = CARD_T } = {}) {
+    this.order = ids.slice();
+    this.pad = pad;
+    this.gap = gap;
+    const n = ids.length;
+    this.slot = new Map(ids.map((id, k) => [id, k]));
+    this.ov = new Uint8Array(n * n);
+    this.y = new Float64Array(n);
+  }
+
+  /**
+   * `cards`: id → { x, z, yaw, scale, y (its height alone), rank (where it's heading: lower goes under) }. Sets each card's y to its
+   * height in the layers, and returns the order, bottom first.
+   */
+  resolve(cards) {
+    const { order, slot, ov, pad, gap } = this;
+    const n = order.length;
+    const at = order.map((id) => cards.get(id));
+    for (let a = 0; a < n; a++) {
+      const A = at[a];
+      for (let b = a + 1; b < n; b++) {
+        const B = at[b];
+        const o = footprintsOverlap(A.x, A.z, A.yaw, A.scale ?? 1, B.x, B.z, B.yaw, B.scale ?? 1, pad) ? 1 : 0;
+        const sa = slot.get(order[a]), sb = slot.get(order[b]);
+        ov[sa * n + sb] = o;
+        ov[sb * n + sa] = o;
+      }
+    }
+    // Towards the ranks, by swaps of neighbours in the order that don't overlap: no overlapping pair changes sides
+    for (let pass = 0, swapped = true; swapped && pass < n; pass++) {
+      swapped = false;
+      for (let k = 0; k + 1 < n; k++) {
+        const a = order[k], b = order[k + 1];
+        if (cards.get(a).rank > cards.get(b).rank && !ov[slot.get(a) * n + slot.get(b)]) {
+          order[k] = b;
+          order[k + 1] = a;
+          swapped = true;
+        }
+      }
+    }
+    for (let k = 0; k < n; k++) {
+      const id = order[k], s = slot.get(id), c = cards.get(id);
+      let y = c.y;
+      for (let j = 0; j < k; j++) {
+        const t = slot.get(order[j]);
+        if (ov[s * n + t] && this.y[t] + gap > y) y = this.y[t] + gap;
+      }
+      this.y[s] = y;
+      c.y = y;
+    }
+    return order;
+  }
+}

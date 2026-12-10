@@ -45,12 +45,15 @@ export function createRobotHost({ decide, worker = null, seeded = false, limitMs
     }
   };
   return {
-    /** Resolves with the robot's move (or null if it failed: the game then plays a safe legal move) */
-    decide(view, ctx) {
-      if (!w) return Promise.resolve(local(view, ctx));
+    /**
+     * Resolves with the robot's move (or null if it failed: the game then plays a safe legal move). `localCtx`: the ctx for deciding on
+     * this page instead (a smaller search budget: the main thread can't spend what the worker can)
+     */
+    decide(view, ctx, localCtx = ctx) {
+      if (!w) return Promise.resolve(local(view, localCtx));
       return new Promise((resolve) => {
         const id = next++;
-        const fallback = () => resolve(local(view, ctx));
+        const fallback = () => resolve(local(view, localCtx));
         const timer = setTimeout(() => { if (pending.delete(id)) fallback(); }, limitMs);
         pending.set(id, { resolve, fallback, timer });
         w.postMessage({ id, view, ctx });

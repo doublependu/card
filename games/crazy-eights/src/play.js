@@ -1,5 +1,6 @@
 // Crazy Eights at the table: the match, each hand's deal, the turns (robots in their worker, you through your hand, the stock and the
-// action bar), and what the table shows. Lessons run the same controller with a stacked deck and scripted robots.
+// action bar), and what the table shows. Lessons run the same controller with a stacked deck and scripted robots. In a room
+// (shared/src/net/room-page.js) the same drawing runs from this page's masked state, and `me` is your seat there (0 offline).
 
 import { Controller, Stopped } from '@card/shared/game/controller.js';
 import { createRobotHost } from '@card/shared/bots/host.js';
@@ -13,7 +14,7 @@ import { h, announce, toast } from '@card/shared/ui/dom.js';
 import { pileY, FELT_Y } from '@card/shared/table/layout.js';
 import { faceUp, faceDown } from '@card/shared/cards/deck-view.js';
 import { Vector3 } from 'three';
-import { create, apply, view, legal, playable, handPoints, EIGHT, handSize } from './rules/eights.js';
+import { create, apply, view, legal, handPoints, EIGHT, handSize } from './rules/eights.js';
 import { decide } from './bots/decide.js';
 import { explainHand } from './explain.js';
 
@@ -39,6 +40,11 @@ export class EightsGame extends Controller {
     this.options = { players: this.players, draw: rules.draw ?? 'one', party: !!rules.party, target: Number(rules.target ?? 100) };
     this.rng = this.seed ? seededRng(`eights-${this.seed}`) : cryptoRng();
     this.robots = seatRobots(this.players, this.seed ? seededRng(`seats-${this.seed}`) : null);
+    // Your seat, and each seat's name and colour (offline: you at 0, the robots round the table)
+    this.me = 0;
+    this.names = this.robots.map((r) => r.name);
+    this.colors = this.robots.map((r) => r.look.body);
+    this.cancelled = false;
     this.match = options.match ?? newMatch({ players: this.players, target: this.options.target, dealer: this.players - 1 });
     this.host = createRobotHost({ decide, seeded: !!this.seed, worker: () => new Worker(new URL('./bots/worker.js', import.meta.url), { type: 'module' }) });
     this.state = null;
@@ -110,7 +116,7 @@ export class EightsGame extends Controller {
       await this.gate();
       const seat = s.turn;
       t.plates.setActing(seat);
-      const move = seat === 0 ? await this.humanMove(s) : await this.robotMove(seat, s);
+      const move = seat === this.me ? await this.humanMove(s) : await this.robotMove(seat, s);
       this.check();
       const res = apply(s, move, this.rng);
       if (res.error) {
@@ -192,14 +198,16 @@ export class EightsGame extends Controller {
     const hand = t.hand;
     if (this.beforeHuman) await this.beforeHuman(state);
     this.check();
+    const me = this.me;
     for (;;) {
-      const moves = legal(state, 0);
+      if (this.cancelled) throw new Stopped();
+      const moves = legal(state, me);
       const playableCards = new Set(moves.filter((m) => m.type === 'play').map((m) => m.card));
       const dim = loadSettings().dimUnplayable ? hand.cards.filter((c) => !playableCards.has(c)) : [];
       hand.setDim(dim);
       hand.tapToPlay = true;
       hand.setEnabled(true);
-      this.app.coach?.showHint(true);
+      if (this.hints !== false) this.app.coach?.showHint(true);
       const canDraw = moves.some((m) => m.type === 'draw');
       const drawn = state.drawn;
       const buttons = drawn !== null
@@ -216,12 +224,12 @@ export class EightsGame extends Controller {
             toast(state.drawn !== null && card !== state.drawn ? 'After drawing, only the card you drew can be played.' : state.pending ? `Play a 2, or draw ${state.pending}.` : `Match the ${SUIT_NAMES[state.suit]} or the ${cardText(state.discard[state.discard.length - 1]).slice(0, -1)}, or play an 8.`);
             return;
           }
-          resolve({ type: 'play', seat: 0, card });
+          resolve({ type: 'play', seat: me, card });
         };
         this.app.actions.ask(buttons, { info }).then((id) => {
-          if (id === 'draw') resolve({ type: 'draw', seat: 0 });
-          else if (id === 'pass') resolve({ type: 'pass', seat: 0 });
-          else if (id === 'play-drawn') resolve({ type: 'play', seat: 0, card: drawn });
+          if (id === 'draw') resolve({ type: 'draw', seat: me });
+          else if (id === 'pass') resolve({ type: 'pass', seat: me });
+          else if (id === 'play-drawn') resolve({ type: 'play', seat: me, card: drawn });
         });
       });
       this.resolveHuman = null;
@@ -235,6 +243,7 @@ export class EightsGame extends Controller {
       if (move.type === 'play' && rankOf(move.card) === EIGHT && state.pending === 0) {
         const suit = await this.askSuit(move.card);
         this.check();
+        if (this.cancelled) throw new Stopped();
         if (suit === null) continue;
         move.suit = suit;
       }
@@ -269,10 +278,10 @@ export class EightsGame extends Controller {
   /** A tap on the table: the stock draws, on your turn */
   onTableTap(x, y) {
     const s = this.state;
-    if (!this.resolveHuman || !s || s.turn !== 0 || s.drawn !== null) return false;
+    if (!this.resolveHuman || !s || s.turn !== this.me || s.drawn !== null) return false;
     const hit = this.table.cardAt(x, y, s.stock.slice(0, 3));
     if (hit === null) return false;
-    if (legal(s, 0).some((m) => m.type === 'draw')) this.resolveHuman({ type: 'draw', seat: 0 });
+    if (legal(s, this.me).some((m) => m.type === 'draw')) this.resolveHuman({ type: 'draw', seat: this.me });
     return true;
   }
 
@@ -280,23 +289,27 @@ export class EightsGame extends Controller {
 
   async present(events, state) {
     const t = this.table;
+    this.state = state;
+    const me = t.handSeat;
+    const name = (seat) => (seat === me ? 'You' : this.names[seat]);
+    const count = (seat) => (seat === me ? null : state.hands[seat].length);
     for (const e of events) {
       this.check();
       if (e.type === 'play') {
         const k = state.discard.indexOf(e.card);
         await t.play(e.seat, [e.card], [this.discardPose(k)], { duration: this.fast ? 0.05 : 0.32 });
-        t.plates.set(e.seat, { note: e.eight ? `${cardText(e.card)} → ${SUITS[e.suit]}` : cardText(e.card), count: e.seat === 0 ? null : state.hands[e.seat].length });
-        announce(`${this.robots[e.seat].name} ${e.seat === 0 ? 'play' : 'plays'} ${cardText(e.card)}${e.eight ? `, naming ${SUIT_NAMES[e.suit]}` : ''}`);
+        t.plates.set(e.seat, { note: e.eight ? `${cardText(e.card)} → ${SUITS[e.suit]}` : cardText(e.card), count: count(e.seat) });
+        announce(`${name(e.seat)} ${e.seat === me ? 'play' : 'plays'} ${cardText(e.card)}${e.eight ? `, naming ${SUIT_NAMES[e.suit]}` : ''}`);
         this.updateSign();
         if (e.eight) this.app.sound.play('select');
       } else if (e.type === 'draw') {
         await t.give(e.seat, [e.card], { stagger: 0 });
-        t.plates.set(e.seat, { note: 'Draws', count: e.seat === 0 ? null : state.hands[e.seat].length });
+        t.plates.set(e.seat, { note: 'Draws', count: count(e.seat) });
         this.layStock(state);
       } else if (e.type === 'refill') {
         // The discards but the top go back under, face down, and become the stock
         toast('The stock is empty: the discards are shuffled into a new one.');
-        await t.move(state.stock, (k, n) => t.stackPose(n - 1 - k, { spot: STOCK }), { duration: 0.4, stagger: 0.005, flip: 'down' });
+        await t.collect(state.stock, (k, n) => t.stackPose(n - 1 - k, { spot: STOCK }), { duration: 0.45, flip: 'down' });
         this.layStock(state);
         const top = state.discard[state.discard.length - 1];
         t.deck.set(top, this.discardPose(0));
@@ -304,16 +317,17 @@ export class EightsGame extends Controller {
         t.plates.set(e.seat, { note: 'Keeps it' });
       } else if (e.type === 'skip') {
         t.plates.set(e.seat, { note: 'Skipped!' });
-        toast(`${this.robots[e.seat].name} ${e.seat === 0 ? 'are' : 'is'} skipped.`, 1.6);
+        toast(`${name(e.seat)} ${e.seat === me ? 'are' : 'is'} skipped.`, 1.6);
       } else if (e.type === 'reverse') {
         toast(e.dir === 1 ? 'Play goes left again.' : 'Reversed: play goes right.', 1.8);
       } else if (e.type === 'pending') {
         t.plates.set(e.seat, { note: `Draw ${e.count}?` });
       } else if (e.type === 'over') {
-        this.app.sound.play(e.winner === 0 ? 'win' : 'lose');
+        this.app.sound.play(e.winner === me ? 'win' : me < 0 ? 'play' : 'lose');
         t.plates.set(e.winner, { winner: true, note: 'Out!' });
         // Everyone's cards turn up
-        for (let s = 1; s < state.n; s++) {
+        for (let s = 0; s < state.n; s++) {
+          if (s === me) continue;
           const cards = state.hands[s];
           await t.move(cards, (k, n) => ({ ...t.fanPose(s, k, n), quat: faceUp(0) }), { duration: 0.3 });
           for (const c of cards) t.setFace(c, c);
@@ -327,7 +341,7 @@ export class EightsGame extends Controller {
   updatePlates() {
     const s = this.state;
     if (!s) return;
-    for (let seat = 0; seat < s.n; seat++) this.table.plates.set(seat, { count: seat === 0 ? null : s.hands[seat].length });
+    for (let seat = 0; seat < s.n; seat++) this.table.plates.set(seat, { count: seat === this.table.handSeat ? null : s.hands[seat].length });
   }
 
   /** The suit an 8 named, as a large sign by the pile */
@@ -386,12 +400,139 @@ export class EightsGame extends Controller {
     };
   }
 
+  // --- in a room: shared/src/net/room-page.js draws this page's masked state through these ---
+
+  /** The seats: `me` drawn at the bottom, `hand` the seat whose cards are your hand (-1 watching), each seat's name and colour */
+  seatRoom({ n, me, hand, names, colors }) {
+    const t = this.table;
+    this.players = n;
+    this.me = hand;
+    this.names = names;
+    this.colors = colors;
+    t.setSeats(n, { me, hand });
+    t.pillows.colour?.(Object.fromEntries(colors.map((c, s) => [t.seating.place(s), c])));
+    names.forEach((name, s) => t.plates.set(s, { name: s === hand ? `${name} (you)` : name, color: colors[s], count: null, note: '', warnAt: 1, out: false, winner: false }));
+  }
+
+  /** The table laid out from a masked state at once: on joining, sitting down, and catching up */
+  lay(state) {
+    const t = this.table;
+    this.state = state;
+    this.phase = state.over ? 'result' : 'play';
+    const me = t.handSeat;
+    t.hand.reserve(handSize(state.n));
+    t.fans.clear();
+    for (let s = 0; s < state.n; s++) {
+      if (s === me) continue;
+      const cards = state.hands[s];
+      t.fans.set(s, cards.slice());
+      cards.forEach((c, k) => {
+        t.deck.set(c, { ...t.fanPose(s, k, cards.length), ...(state.over ? { quat: faceUp(0) } : {}), visible: true, glow: 0, dim: 0 });
+        t.setFace(c, state.over ? c % 54 : null);
+      });
+    }
+    this.layStock(state);
+    state.discard.forEach((c, k) => { t.deck.set(c, { ...this.discardPose(k), visible: true, glow: 0, dim: 0 }); t.setFace(c, c % 54); });
+    if (me >= 0) {
+      for (const c of state.hands[me]) t.setFace(c, c % 54);
+      t.hand.set(state.hands[me]);
+    } else t.hand.set([]);
+    this.updatePlates();
+    t.plates.setActing(state.over ? -1 : state.turn);
+    if (state.over) t.plates.set(state.winner, { winner: true, note: 'Out!' });
+    this.updateSign();
+    t.changed();
+  }
+
+  /** The shuffle and the deal, drawn from the masked state after the deal */
+  async dealShow(state) {
+    const t = this.table;
+    this.state = state;
+    this.phase = 'deal';
+    t.hand.reserve(handSize(state.n));
+    t.plates.clearNotes();
+    for (let s = 0; s < state.n; s++) t.plates.set(s, { winner: false, out: false });
+    this.updateSign(true);
+    await t.shuffle(ALL, this.rng);
+    this.check();
+    await this.dealAnimation(state);
+    this.phase = 'play';
+    this.updatePlates();
+    t.plates.setActing(state.turn);
+  }
+
+  /** Your turn in a room: your move, or null if it's taken away (cancelAsk) */
+  async ask(state) {
+    this.state = state;
+    this.cancelled = false;
+    try {
+      return await this.humanMove(state);
+    } catch (error) {
+      if (error instanceof Stopped) return null;
+      throw error;
+    }
+  }
+
+  cancelAsk() {
+    this.cancelled = true;
+    this.resolveHuman?.(null);
+    this.app.actions.cancel();
+  }
+
+  /** A robot's move on the dealing page: a Normal robot, from the seat's view */
+  async decideFor(seat, v, { persona }) {
+    const [move] = await Promise.all([
+      this.host.decide(v, { level: DIFFICULTIES.normal, persona, seed: null }),
+      this.think(seat, 0.4)
+    ]);
+    return move;
+  }
+
+  /** Each seat's tag (deals, away, robot playing) and who is to play */
+  plates({ tags, acting }) {
+    tags.forEach((tag, s) => this.table.plates.set(s, { tag }));
+    this.table.plates.setActing(acting);
+  }
+
+  /** The hand's result card in a room */
+  resultCard({ state: s, scores, totals, names, me, next }) {
+    const w = s.winner;
+    const who = (seat) => (seat === me ? 'You' : names[seat]);
+    const rows = s.hands.map((hh, seat) => [`${who(seat)}${seat === w ? ' (out)' : ''}`, seat === w ? `+${scores[seat] ?? 0}` : `${handPoints(hh)} left`, seat === w ? 'plus' : '']);
+    rows.push(['Match', totals.map((x, i) => `${who(i)} ${x}`).join(' · ')]);
+    return showResult(this.app, {
+      title: w === me ? 'You went out!' : `${names[w]} went out`,
+      sub: w === me ? `You score ${scores[w] ?? 0} from the cards left in the others’ hands.` : `${names[w]} scores ${scores[w] ?? 0}.`,
+      rows, why: loadSettings().hints && this.hints !== false ? explainHand(s, names.map((n, i) => who(i))) : null, next
+    });
+  }
+
+  /** For the room checks: what the table draws against the state, as a list of differences */
+  drawnProblems() {
+    const s = this.state, t = this.table, out = [];
+    if (!s) return out;
+    const me = t.handSeat;
+    const list = (a) => a.slice().sort((x, y) => x - y).join(',');
+    if (me >= 0 && list(t.hand.cards) !== list(s.hands[me])) out.push(`your hand ${list(t.hand.cards)}, not ${list(s.hands[me])}`);
+    for (let seat = 0; seat < s.n; seat++) if (seat !== me && list(t.fans.get(seat) ?? []) !== list(s.hands[seat])) out.push(`seat ${seat + 1} holds ${(t.fans.get(seat) ?? []).length}, not ${s.hands[seat].length}`);
+    const up = new Set([...s.discard, ...(me >= 0 ? s.hands[me] : []), ...(s.over ? s.hands.flat() : [])]);
+    for (const c of ALL) {
+      const p = t.deck.pose(c);
+      if (!p.visible || p.layer >= 54) continue;
+      if (p.layer !== c % 54) out.push(`card ${c} shows face ${p.layer}`);
+      else if (!up.has(c)) out.push(`card ${c} lies face up`);
+    }
+    const top = s.discard[s.discard.length - 1];
+    if (t.deck.pose(top).layer !== top % 54) out.push(`the pile's top ${top} is face down`);
+    return out;
+  }
+
   // --- for Pip and the play scripts ---
 
   advice() {
     const s = this.state;
-    if (!s || s.turn !== 0 || s.over || !this.resolveHuman) return null;
-    const move = decide(view(s, 0), { level: { ...DIFFICULTIES.hard, search: 120 }, persona: COACH, seed: `hint-${s.log.length}` });
+    if (!s || s.turn !== this.me || s.over || !this.resolveHuman) return null;
+    const move = decide(view(s, this.me), { level: { ...DIFFICULTIES.hard, search: 120 }, persona: COACH, seed: `hint-${s.log.length}` });
     if (!move) return null;
     const t = this.table;
     return {
@@ -417,11 +558,12 @@ export class EightsGame extends Controller {
   visible() {
     const s = this.state;
     if (!s) return { phase: this.phase };
-    const mine = s.turn === 0 && !s.over && !!this.resolveHuman;
+    const me = this.me;
+    const mine = me >= 0 && s.turn === me && !s.over && !!this.resolveHuman;
     return {
-      phase: this.phase, players: s.n, turn: s.turn, myTurn: mine, hand: s.hands[0].slice(), top: s.discard[s.discard.length - 1], suit: s.suit,
-      drawn: s.turn === 0 ? s.drawn : null, pending: s.pending, stockCount: s.stock.length, counts: s.hands.map((x) => x.length),
-      legal: mine ? legal(s, 0) : [], totals: this.match.totals.slice(), target: this.match.target, hands: this.match.hands.length,
+      phase: this.phase, players: s.n, turn: s.turn, myTurn: mine, hand: me >= 0 ? s.hands[me].slice() : [], top: s.discard[s.discard.length - 1], suit: s.suit,
+      drawn: s.turn === me ? s.drawn : null, pending: s.pending, stockCount: s.stock.length, counts: s.hands.map((x) => x.length),
+      legal: mine ? legal(s, me) : [], totals: this.match.totals.slice(), target: this.match.target, hands: this.match.hands.length,
       matchOver: this.match.over, stockRect: s.stock.length ? this.table.cardRect(s.stock[0]) : null, options: this.options
     };
   }

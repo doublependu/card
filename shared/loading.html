@@ -26,6 +26,7 @@
       h1 { margin: 0; font-size: 28px; letter-spacing: .5px; color: var(--ink); }
       .tag { margin: 4px 0 16px; color: var(--dim); }
       .aka { font-weight: 600; color: var(--ink); white-space: nowrap; }
+      .akas { display: block; margin-bottom: 2px; }
       .bar { height: 6px; background: rgba(255,255,255,.12); border-radius: 3px; overflow: hidden; }
       .bar i { display: block; height: 100%; width: 8%; background: linear-gradient(90deg, var(--green), var(--maize)); transition: width .2s; }
       #load-note { margin: 8px 0 14px; color: var(--dim); min-height: 1.4em; font-size: 13px; }
@@ -56,7 +57,7 @@
         <nav class="links">
           <a href="%REPO_URL%" target="_blank" rel="noopener">Fork me on GitHub</a>
           <a href="https://maize.live" target="_blank" rel="noopener">More games on Maize.Live</a>
-          <a href="./%SINGLE_NAME%" download data-download>Download the offline version</a>
+          <a href="./%SINGLE_NAME%" download="%SINGLE_NAME%" data-download>Download the offline version</a>
         </nav>
       </div>
     </section>

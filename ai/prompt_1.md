@@ -12,8 +12,11 @@
     - improved shuffling visuals
     - previous button in Pip's wording
     - etc
-    
+
 2. Implement multiplayer with p3p2
+    - for single player games like solitaire and spider, it'll be a race against time, 
+        - see who finishes first or got a higher score with the same hand
+        - they don't need to start at the same time
 
 3. Add some alternative names for "Tractor"
     - tuolaji (拖拉机)

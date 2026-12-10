@@ -12,6 +12,7 @@
     - improved shuffling visuals
     - previous button in Pip's wording
     - etc
+    
 2. Implement multiplayer with p3p2
 
 3. Add some alternative names for "Tractor"
@@ -23,4 +24,5 @@
 4. Add a few more games:
     - Black Jack
     - Go Fish
+    - Spider
 

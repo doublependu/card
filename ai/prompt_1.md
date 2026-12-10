@@ -14,4 +14,13 @@
     - etc
 2. Implement multiplayer with p3p2
 
+3. Add some alternative names for "Tractor"
+    - tuolaji (拖拉机)
+    - shengji (升级)
+    - 80 points (八十分)
+    - I believe they all refer to the same game
+
+4. Add a few more games:
+    - Black Jack
+    - Go Fish
 

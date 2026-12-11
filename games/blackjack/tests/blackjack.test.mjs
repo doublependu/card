@@ -98,6 +98,17 @@ test('surrender, when it’s on: half a point back', () => {
   assert.ok(!legal(create({ players: 1 }, null, { shoe: stacked('Th Tc 6d 9s') }), 0).some((m) => m.type === 'surrender'));
 });
 
+test('the no-hole-card game: a surrender gets half back only if the dealer has no blackjack (late surrender)', () => {
+  const play = (shoe) => {
+    let s = create({ players: 1, peek: false, surrender: true }, null, { shoe: stacked(shoe) });
+    s = apply(s, { type: 'insurance', seat: 0, take: false }).state;
+    return apply(s, { type: 'surrender', seat: 0 }).state;
+  };
+  // 16 against an ace: the dealer's second card is a king (blackjack), then a 7 (18)
+  assert.equal(play('Th Ac 6d Kh').results[0].total, -1);
+  assert.equal(play('Th Ac 6d 7h').results[0].total, -0.5);
+});
+
 test('the no-hole-card game: the dealer’s second card comes last, and a blackjack takes doubles and splits too', () => {
   let s = create({ players: 1, peek: false }, null, { shoe: stacked('8h Ac 3d 9c Kh') });
   assert.equal(s.dealer.cards.length, 1);

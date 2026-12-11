@@ -47,7 +47,9 @@ export class Referee {
       const state = this.last.get(v);
       updates.set(v, { no: this.no, c: this.c, k: 1, v, deal: true, state, hash: hashOf(state) });
     }
-    return this.keep({ public: { ev: [{ type: 'deal' }], shown: this.opened(g.faceUp(full)), turn: g.turn(full), over: false }, updates });
+    // A hand can end at the deal (Blackjack: the dealer's blackjack): then the deal's ruling is the last, with the scores
+    const over = !!g.over(full);
+    return this.keep({ public: { ev: [{ type: 'deal' }], shown: this.opened(g.faceUp(full)), turn: g.turn(full), over, scores: over ? g.scores(full) : null }, updates });
   }
 
   /** A ruling on `move`: { error } or { public, updates, events } */

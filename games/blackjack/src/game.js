@@ -4,7 +4,7 @@ import './style.css';
 import { h } from '@card/shared/ui/dom.js';
 import { ruleSettings } from '@card/shared/save.js';
 import { BlackjackGame, blackjackFit, seatAt } from './play.js';
-import { houseEdge } from './rules/strategy.js';
+import { edgeFor } from './rules/edges.js';
 import { packs } from '@card/shared/cards/ids.js';
 
 const signed = (x) => (x > 0 ? `+${x}` : String(x));
@@ -21,8 +21,8 @@ export const game = {
     { key: 'robots', label: 'Robots at the table', options: [[0, '0'], [1, '1'], [2, '2'], [3, '3'], [4, '4']], note: 'They play basic strategy, each with a habit of its own. They only change which cards come to you, never your odds.' },
     { key: 'decks', label: 'The shoe', options: [[2, '2 decks'], [1, '1 deck']] },
     { key: 'h17', label: 'The dealer on soft 17', options: [[false, 'Stands'], [true, 'Hits']] },
-    { key: 'surrender', label: 'Late surrender', options: [[false, 'Off'], [true, 'On']], note: 'Give up your first two cards for half a point back, after the dealer checks for blackjack.' },
-    { key: 'peek', label: 'The dealer’s second card', options: [[true, 'Face down, with a peek'], [false, 'After everyone plays (European)']], note: 'European: no hole card. A dealer blackjack then takes doubles and splits too.' }
+    { key: 'surrender', label: 'Late surrender', options: [[false, 'Off'], [true, 'On']], note: 'Give up your first two cards for half a point back, once the dealer is known not to hold blackjack (in the European game, a dealer blackjack still takes the whole point).' },
+    { key: 'peek', label: 'The dealer’s second card', options: [[true, 'Face down, with a peek'], [false, 'After everyone plays (European)']], note: 'European: no hole card. A dealer blackjack then takes doubles, splits and surrenders too.' }
   ],
   stats: { pushes: 0, lost: 0, blackjacks: 0, points: 0, decisions: 0, chartPlays: 0 },
   statsRows: (s) => [['Hands', s.played], ['Won · pushed · lost', `${s.won} · ${s.pushes} · ${s.lost}`], ['Blackjacks', s.blackjacks],
@@ -31,9 +31,11 @@ export const game = {
   menu(app) {
     const r = ruleSettings();
     const n = Number(r.robots ?? 2);
-    const edge = houseEdge({ decks: Number(r.decks ?? 2), h17: !!r.h17, surrender: !!r.surrender, peek: r.peek !== false });
+    // Baked (rules/edges.js): the calculator takes about half a second on a phone
+    const edge = edgeFor({ decks: Number(r.decks ?? 2), h17: !!r.h17, surrender: !!r.surrender, peek: r.peek !== false });
+    const odds = edge === null ? '' : ` · house edge ${(edge * 100).toFixed(2)}%`;
     return [{
-      id: 'play', title: 'Play', sub: `${n ? `You and ${n} robot${n === 1 ? '' : 's'}` : 'Just you'} against Volt · house edge ${(edge * 100).toFixed(2)}%`,
+      id: 'play', title: 'Play', sub: `${n ? `You and ${n} robot${n === 1 ? '' : 's'}` : 'Just you'} against Volt${odds}`,
       onClick: () => app.play(new BlackjackGame(app, { seed: new URLSearchParams(location.search).get('seed') }))
     }];
   },

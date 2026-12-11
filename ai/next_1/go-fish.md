@@ -24,11 +24,13 @@
 - `sim` (2,000 games, 4 players): Easy 2.8%, Normal 26.5%, Hard 44.3% (a fair share 25%); 0 stuck. Hard > Normal > Easy.
 - `balance` (800 games each): Novice v Easy 22.3%; Solid v Easy 75.7%, v Normal 31.6%, v Hard 20.8%; Learner v Easy 83.3%, v Normal
   37.5%. Every target met. A game takes about 3.5-4 minutes.
-- `viewports`, `lessons` (laptop, phone, small-phone, tablet) and `play` (Solid, Novice, Clicker, Learner): see Merge 1 below for the
-  re-runs after the wave's shared changes.
-- `npm run mp`: a hand is a whole game, so the run sets the quick ending, 6 minutes a hand, and 11 and 8 hands (as many as room A's
-  scripted events need). The 11 + 8 run before this one: room B passed everything; room A only ran out of time at 10 of 11 hands with 5
-  minutes a hand. See Merge 1 below for the final run.
+- `viewports`: 9 profiles, 0 problems. `lessons`: 4/4 on laptop, phone, small-phone and tablet. `play`: Solid, Novice, Clicker and
+  Learner, 0 page errors; again at Merge 1 (Solid on a laptop, Clicker on a phone).
+- `npm run mp`: **ok** (`recordings/go-fish/mp-2026-12-10-23-20`). A hand is a whole game, so the run sets the quick ending, 6 minutes
+  a hand, and 11 + 8 hands; it takes about 105 minutes. Room A played 11 hands: Cy hidden for two and caught up in 122 ms, Bo dealing
+  from his page, Bo's page closed mid-hand and the hand dealt again 43 s later, Cy reloading mid-hand. Room B played 8 from a table
+  screen: Cy offline for 6 s, the table frozen for 40 s. 4,654 status-line checks, 0 problems. (An earlier run at 5 minutes a hand ran
+  out of time on room A's last hand, and one alongside another browser check timed out rejoining.)
 
 ## Shared changes (made directly)
 

@@ -23,21 +23,41 @@ Screenshots: `blackjack/small-phone.png`, `blackjack/phone-landscape.png`, `blac
 
 ## Measured
 
-- `npm test`: 20 pass (rules, the calculator against the chart, room masking for 1, 2, 3 and 5 seats).
-- Build: 219.4 KB gzip before play (budget 260). `deploy --dry-run` ok.
+- `npm test`: 25 pass (rules, the calculator against the chart, the baked edges, room masking for 1, 2, 3 and 5 seats, a hand that
+  ends at the deal).
+- Build: 219.6 KB gzip before play (budget 260). `deploy --dry-run` ok.
+- `loadtime`: interactive in 236 ms on a laptop, 776 ms on a phone, 1214 ms on the slow phone (with the baked house edge).
 - `balance` (2 million hands): Solid −0.235 ± 0.082 points a hand against the calculator's −0.232 (the house edge, within the sim's
   error); Novice −5.865, 5.6 worse. About 17 s a hand.
 - `viewports`: 9 profiles, 0 problems (after the split refit and compact chips).
 - `lessons`: 7/7 on laptop, phone and small-phone.
 - `play`: Solid, Novice and Clicker on laptop, phone and small-phone, 0 page errors.
-- `npm run mp`: see Merge 1 below.
+- `npm run mp`: the first full run (Merge 1) found a real bug. Room B passed; room A stopped at hand 12, the first hand that ended
+  at the deal (a ten up, the A♠ in the hole: the dealer's blackjack). The shared referee's deal ruling always said the hand was still
+  on, so the room waited for a turn nobody had; and the pages dealt the hole card face down and never turned it, since the deal's
+  events (the peek, the reveal) stay on the dealing page. Fixed: the referee's deal ruling ends the hand when the rules say it's over
+  (with the scores), and when a hand ends at the deal, `room.js` gives every page the deal's events (all public by then), which
+  `dealShow` plays as offline. Two tests in `tests/room.test.mjs`. The rerun: **ok** (`recordings/blackjack/mp-2026-12-11-01-30`: room A
+  20 hands, room B 12, 0 problems). That run can't show whether a hand ended at the deal, so `mp.mjs` now reports such
+  hands (`endedAtDeal`). The next run (`recordings/blackjack/mp-2026-12-11-02-38`) had one, room B's hand 5. Every page drew it,
+  the room played on, and there were 0 problems.
 
 ## Shared changes (made directly)
 
+- `net/referee.js` (Merge 1): the deal's ruling (`first()`) says `over`, with the scores, when the game's `over(state)` is already
+  true at the deal. No other game can end at the deal, so they're unchanged.
 - `table/layout.js`, `table/table.js`, `table/pillows.js`: the table option `seatAt(seat, seating)` (a seat's place on the ring; the
   pillows follow it). Other games' seating is unchanged.
 - `tools/play/run.mjs`: a game's strategies may give `handOver(s)` and `nextHand(game, lib)`.
 - `tools/play/mp.mjs`: a game's strategies may give `MP = { rules, minutesPerHand, hands }`.
+
+## Fixed in Merge 1
+
+- **Late surrender in the European game** was early surrender: half back even when the dealer then turned up blackjack, which gave
+  the player the edge on one deck (−0.63%). A dealer blackjack now takes the whole point, in the rules and the calculator.
+- **The menu's house edge** is baked for the 16 rule sets (`src/rules/edges.js`, `npm run bake-edges`). Computing it before the menu
+  answered made Blackjack load 350-400 ms slower on phones than the other games.
+- **A hand that ends at the deal in a room** (above).
 
 ## Left
 

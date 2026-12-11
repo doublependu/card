@@ -50,9 +50,12 @@ export const ROOM = {
 
   mask(state, v, a) {
     const { dealtEvents, ...rest } = state;
-    void dealtEvents;
+    // A hand that ended at the deal (the dealer's blackjack, or every seat's): the hole card is open and every card the dealer drew
+    // is public, so each page gets the deal's events to play after the deal, as offline. Otherwise they'd say what the peek saw.
+    const ended = state.over && dealtEvents ? { dealtEvents: dealtEvents.map((e) => ROOM.maskEvent(e, v, a)) } : {};
     return {
       ...rest,
+      ...ended,
       shoe: a.list(v, state.shoe),
       discards: state.discards.slice(),
       dealer: { ...state.dealer, cards: a.list(v, state.dealer.cards) },

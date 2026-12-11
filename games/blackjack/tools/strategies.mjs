@@ -26,7 +26,9 @@ export function viewportProblems(game, s) {
   const { w, h } = s.viewport;
   const inter = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
   const box = (c) => ({ x: c.x - c.w / 2, y: c.y - c.h / 2, w: c.w, h: c.h });
+  // A card on its way from the shoe passes the dealer's plate: only cards that have landed count
   for (const c of g.cards) {
+    if (c.moving) continue;
     const r = box(c);
     if (r.x < -2 || r.y < -2 || r.x + r.w > w + 2 || r.y + r.h > h + 2) out.push(`card ${c.c} (seat ${c.seat}) off screen`);
     for (const p of s.plates) if (inter(r, p.rect) > 0.08 * r.w * r.h) out.push(`plate ${p.seat} covers card ${c.c} (seat ${c.seat})`);

@@ -182,6 +182,8 @@ async function play(label, all, players, hands, script) {
         }
       }
       if (h && g.dealing) r.dealers[h.no] = p.who;
+      // Hands that ended at the deal (Blackjack: the dealer's blackjack): the deal's ruling was the last
+      if (h && h.over && h.k === 1 && !h.voided && !(r.endedAtDeal ??= []).includes(h.no)) r.endedAtDeal.push(h.no);
       if (!s.statusLine && !(s.actionBar === 'turn' && s.viewport.h > s.viewport.w)) problem(`${label}: ${p.who}'s page has no status line (${h ? `hand ${h.no}, k ${h.k}` : 'between hands'})`);
       if (h && !h.over && !h.voided && h.turn >= 0 && g.view?.k === h.k && !g.catching && !g.queued && s.statusLine) {
         r.statusChecks++;

@@ -9,6 +9,7 @@
     "build": "vite build && vite build --mode single && node ../../shared/tools/check-budget.mjs && node ../../shared/tools/check-dist.mjs",
     "test": "node --test \"tests/**/*.test.mjs\"",
     "deploy": "node ../../shared/tools/predeploy.mjs && npm run build && wrangler deploy",
+    "bake-edges": "node tools/bake-edges.mjs",
     "sim": "node tools/sim.mjs",
     "balance": "node tools/balance.mjs",
     "play": "node ../../shared/tools/play/run.mjs",

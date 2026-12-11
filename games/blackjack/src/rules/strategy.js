@@ -6,7 +6,7 @@
 //      peeks, or with blackjack as an outcome in the no-hole-card game.
 //   3. Each play's expected value per point staked: stand; hit (then play on at best: hit or stand); double (one card, twice the stake);
 //      split (each hand from the one card, doubling after a split when allowed; split hands aren't split again here, a small
-//      understatement); surrender (-½).
+//      understatement); late surrender (-½, or the whole stake when the dealer turns up blackjack in the no-hole-card game).
 //   4. The chart is total-dependent, like a printed one: for each total (or pair) and up card, the play with the best value averaged
 //      over the two-card hands that make it, weighted by how likely each is. Codes, as printed charts have them: H hit, S stand,
 //      Dh double (else hit), Ds double (else stand), P split, Rh / Rs / Rp surrender (else hit / stand / split).
@@ -148,7 +148,7 @@ export function playTable(rules = {}) {
       const ace = a === 11 || b === 11;
       const t = pv.handTotal(hard, ace);
       const natural = t === 21;
-      const row = { weight: w, natural, stand: pv.stand(hard, ace), hit: pv.hit(hard, ace), double: pv.dbl(hard, ace), surrender: -0.5 };
+      const row = { weight: w, natural, stand: pv.stand(hard, ace), hit: pv.hit(hard, ace), double: pv.dbl(hard, ace), surrender: -0.5 - 0.5 * D.bj };
       if (a === b) {
         // Each hand from one card: split aces take one card; other hands play on (doubling after a split if allowed)
         const one = VALUES.reduce((s, v) => {
@@ -161,7 +161,7 @@ export function playTable(rules = {}) {
         }, 0);
         row.split = 2 * one;
       }
-      // Hit, stand, double and surrender against a dealer who might hold blackjack, in the no-hole-card game, are in D already
+      // In the no-hole-card game D holds the dealer's blackjack (D.bj): it takes every play's stake, a surrender's whole point too
       byHand.set(key(a, b), row);
     }
     out.set(up, byHand);

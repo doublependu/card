@@ -10,6 +10,7 @@ lessons and rooms are in [`shared/`](../../shared/API.md); this folder holds onl
 |---|---|
 | `src/rules/blackjack.js` | The rules as pure functions: `create` (the deal, from the shoe or a room's fresh shuffle), `legal`, `check`, `apply`, `view`, `score`, `handResult`. Insurance, the peek, splits to 4 hands, doubles after splits, surrender, the no-hole-card game. |
 | `src/rules/strategy.js` | The basic-strategy calculator: the dealer's odds for each up card, each play's expected value, the chart and the house edge for any rule set. Checked against a published chart in `tests/strategy.test.mjs`. |
+| `src/rules/edges.js` | The house edge for each of the 16 rule sets the Settings offer, baked by `tools/bake-edges.mjs` for the menu (the calculator takes about half a second on a phone); the tests check it against the calculator. |
 | `src/bots/decide.js` | The robots: the chart, each with a habit (Gasket hits every 12, Dial-Up always insures, Widget doubles only 10 and 11, Sprocket never doubles soft, Volt splits 10s against a 5 or 6). Runs in `bots/worker.js`. |
 | `src/play.js` | The controller: the shoe, the cut card and the tray, the deal, your turn (buttons, H S D P R, or a tap on your cards to hit), the robots' turns, the chips under each hand, and the table's layout (the seats in an arc, the dealer far). |
 | `src/explain.js` | Every reason Pip gives: why the chart's play, the dealer's bust odds, why not insurance, and the hand's Why?. |
@@ -27,6 +28,7 @@ npm run dev        # http://localhost:5208
 npm test           # rules, the strategy calculator against the published chart, room masking
 npm run sim        # HANDS=200000: no stuck hands; each robot's points per 100 hands
 npm run balance    # HANDS=2000000: Solid matches the house edge within the sim's error; Novice loses more; RULES='{"h17":true}'
+npm run bake-edges # after changing the rules or the calculator: the menu's house edges (src/rules/edges.js)
 npm run build      # dist/ (the site) and dist/blackjack.html (the single-file download)
 npm run play -- solid normal 5 laptop   # plays through the interface in Chrome (ROBOTS=0-4); video in recordings/blackjack/
 npm run lessons    # every lesson finished through the interface (PROFILE=phone)

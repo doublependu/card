@@ -176,9 +176,11 @@ function dealerPlays(state, events) {
 /** Each hand against the dealer's: the points each seat wins or loses */
 export function handResult(hand, dealerCards, options) {
   const bet = hand.bet;
-  if (hand.surrendered) return -0.5;
   const d = total(dealerCards).total;
   const dbj = dealerBlackjack(dealerCards);
+  // Late surrender: half back once the dealer is known not to hold blackjack. With the peek that's before you play; in the
+  // no-hole-card game a dealer blackjack still takes the whole point
+  if (hand.surrendered) return dbj ? -bet : -0.5;
   if (isBlackjack(hand)) return dbj ? 0 : options.bj;
   // The no-hole-card game: a dealer blackjack takes every bet, doubles and splits too; with the peek, only the hands the peek missed
   if (dbj) return -bet;

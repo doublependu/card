@@ -306,7 +306,7 @@ export const ROOM = {
   cardKeys: new Set([...]),      // the state's and events' keys holding a card or a list of cards
   historyKeys: new Set([...]),   // keys holding a record of what happened (no stand-in is swapped there)
   cards(options), create(options, rng, { deck, dealer }), apply(state, move, rng), legal(state, seat), view(state, seat),
-  turn(state), over(state), scores(state),
+  turn(state), over(state), scores(state),   // over may be true at the deal (Blackjack's dealer blackjack): the deal's ruling is then the last
   holds(state, seat),            // the seat's own hand: all a seat may be shown beyond what everyone is
   faceUp(state),                 // the cards lying face up now: all everyone may be shown
   hidden(state, v),              // the cards viewer v can't see at the deal, in the deal's order

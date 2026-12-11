@@ -728,8 +728,10 @@ export class BlackjackGame extends Controller {
     this.check();
     await this.layShoe(state, { before: inPlay(state) });
     await this.dealAnimation(state);
-    this.phase = 'play';
-    t.plates.setActing(state.turn);
+    // A hand that ended at the deal comes with the deal's events (room.js): the peek, the hole card turning over, the result
+    if (state.dealtEvents) await this.present(state.dealtEvents, state);
+    this.phase = state.over ? 'result' : 'play';
+    t.plates.setActing(state.over ? -1 : state.turn);
     this.renderChips();
   }
 
@@ -825,10 +827,10 @@ export class BlackjackGame extends Controller {
       dealer: v?.dealer ?? [s.dealer.cards[0]], spots: v?.spots ?? [], legal: mine ? legal(s, me) : [], shoeCount: s.shoe.length,
       results: s.results, points: this.points, hands: this.hands, deal: !this.resolveHuman && this.phase === 'result',
       handRect: myHand ? this.table.cardRect(myHand.cards[myHand.cards.length - 1]) : null, log: s.log.slice(-40), view: mine ? v : null,
-      // For the viewport checks: every card on the felt (whose, and where), and the chips
+      // For the viewport checks: every card on the felt (whose, where, and whether it's still on its way there), and the chips
       cards: this.phase === 'clear' ? [] : [
-        ...s.spots.flatMap((spot, seat) => spot.hands.flatMap((hh) => hh.cards.map((c) => ({ c, seat, ...this.table.cardRect(c) })))),
-        ...s.dealer.cards.map((c) => ({ c, seat: s.n, ...this.table.cardRect(c) }))
+        ...s.spots.flatMap((spot, seat) => spot.hands.flatMap((hh) => hh.cards.map((c) => ({ c, seat, moving: !!this.table.deck.moving[c], ...this.table.cardRect(c) })))),
+        ...s.dealer.cards.map((c) => ({ c, seat: s.n, moving: !!this.table.deck.moving[c], ...this.table.cardRect(c) }))
       ],
       chips: [...this.chips.children].map((el) => { const r = el.getBoundingClientRect(); return { text: el.textContent, x: r.x, y: r.y, w: r.width, h: r.height }; })
     };

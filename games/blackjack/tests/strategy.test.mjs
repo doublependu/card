@@ -9,6 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chart, playTable, houseEdge, dealerOdds } from '../src/rules/strategy.js';
+import { EDGES, RULE_SETS, edgeKey, edgeFor } from '../src/rules/edges.js';
 
 const UPS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 const row = (s) => Object.fromEntries(s.trim().split(/\s+/).map((c, i) => [UPS[i], c === 'D' ? 'Dh' : c === 'DS' ? 'Ds' : c]));
@@ -85,4 +86,16 @@ test('the house edge: about 0.2% for the default rules; worse when the dealer hi
   assert.ok(houseEdge({ decks: 1 }) < base, 'one deck helps the player');
   assert.ok(houseEdge({ surrender: true }) < base, 'surrender helps the player');
   assert.ok(houseEdge({ peek: false }) > base, 'the no-hole-card game costs the player');
+});
+
+test('the menu’s house edges (rules/edges.js) are the calculator’s, for every set of rules the Settings offer', () => {
+  assert.equal(Object.keys(EDGES).length, RULE_SETS.length);
+  for (const r of RULE_SETS) assert.ok(Math.abs(edgeFor(r) - houseEdge(r)) < 1e-12, `${edgeKey(r)}: run npm run bake-edges`);
+});
+
+test('late surrender in the no-hole-card game helps a little: a dealer blackjack still takes the whole point', () => {
+  const base = houseEdge({ peek: false });
+  const late = houseEdge({ peek: false, surrender: true });
+  assert.ok(late < base, 'it helps');
+  assert.ok(base - late < 0.001, `by ${((base - late) * 100).toFixed(3)}%, not early surrender's half a percent or more`);
 });

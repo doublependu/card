@@ -44,6 +44,7 @@ export const game = {
     return items;
   },
   lessons: () => import('./lessons.js'),
+  room: () => import('./room.js'),
   rulesPage: () => ({
     sub: 'Throwing Eggs (Guandan, 掼蛋), Pagat’s rules',
     body: [

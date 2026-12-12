@@ -47,14 +47,17 @@ and write videos and screenshots to `recordings/<id>/`, which git ignores.
 [hub.p3p2.me](https://hub.p3p2.me) (one room, up to 5 people, an hour), or [your own](https://maize.live/setup-p3p2.html). Its owner
 makes a room for the game's address and shares the invite link or QR code; each player plays on their own phone, tablet or computer.
 
-- **Card games** (Crazy Eights, Blackjack and Go Fish so far): one page deals each hand. That's the table screen if there is one
-  (**This screen is the table**, in the pause menu of a page that hasn't sat down), else the player who pressed **Deal from my page**,
-  else whoever opened the room, else anyone who's here. Nobody needs a second screen. The dealing page commits to every card before
-  the deal, seals each hand to its player, rules on each move and opens every card at the end, so the deal can be checked; but its
-  browser's developer tools could see the deck, so use a table screen when it matters. Every other page holds only what its seat may
-  see. Robots fill the empty seats if the room wants them, and play for anyone whose time runs out or whose page goes away, until
-  their next move. A status line says what the table is waiting for ("Sprocket to play · 14 s"); a page that was in the background
-  catches up at once. If the dealing page goes quiet for 30 s, the hand is dealt again from another page and the score stands.
+- **Card games** (Crazy Eights, Big Two, Bridge, Fight the Landlord, Throwing Eggs, Tractor, Blackjack and Go Fish): one page deals
+  each hand. That's the table screen if there is one (**This screen is the table**, in the pause menu of a page that hasn't sat down),
+  else the player who pressed **Deal from my page**, else whoever opened the room, else anyone who's here. Nobody needs a second
+  screen. The dealing page commits to every card before the deal, seals each hand to its player, rules on each move and opens each
+  card as it's shown, so the deal can be checked; but its browser's developer tools could see the deck, so use a table screen when it
+  matters. Every other page holds only what its seat may see. Robots fill the empty seats if the room wants them, and play for anyone
+  whose time runs out or whose page goes away, until their next move. A status line says what the table is waiting for ("Sprocket to
+  play · 14 s"); a page that was in the background catches up at once. If the dealing page goes quiet for 30 s, the hand is dealt
+  again from another page and the score stands. In Bridge the declarer plays dummy's cards (a human dummy watches), and a claim is
+  checked against every lie of the cards before it's accepted. In Tractor the deal runs on the room's clock, so everyone may declare
+  trumps as their cards come.
 - **Races** (Solitaire and Spider): everyone plays the same deal, each from their own Start. Every page replays each result's moves
   from the seed and drops one that doesn't add up, and the results board stays in the room: wins by time, then the rest by score.
 

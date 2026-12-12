@@ -2,10 +2,15 @@
 // kitty and the burial, the 25 tricks, the result card and the score sheet. You sit South with a robot partner North (a notch better
 // on Easy and Normal). Play goes anticlockwise: seat 1 (East, on your right) plays after you, then North, then West. Lessons run this
 // same controller with stacked deals, hands started part-way and scripted robots.
+//
+// In a room (shared/src/net/room-page.js, the rules' side in room.js) the same drawing runs from this page's masked state: `me` is your
+// seat there (-1 watching), the match is the room's, and the deal runs on the room's clock. The deal's ruling holds every hand at once,
+// and card k leaves the deck at the deal's server time + pace.dealTime(k), on every page alike; your Declare buttons light for the
+// cards that have reached you, and a declaration that comes in first deals the cards up to it.
 
 import { Controller, Stopped } from '@card/shared/game/controller.js';
 import { createRobotHost } from '@card/shared/bots/host.js';
-import { seatRobots, COACH } from '@card/shared/bots/robots.js';
+import { seatRobots, COACH, DIFFICULTIES } from '@card/shared/bots/robots.js';
 import { cryptoRng, seededRng, randomInt } from '@card/shared/rules/deck.js';
 import { cardText, SUITS, SUIT_NAMES } from '@card/shared/cards/ids.js';
 import { loadSettings, ruleSettings, bumpStats, saveMatch, speedScale } from '@card/shared/save.js';
@@ -15,7 +20,7 @@ import { FELT_Y, CARD_W, CARD_H, pileY } from '@card/shared/table/layout.js';
 import { faceUp, faceDown, MARK } from '@card/shared/cards/deck-view.js';
 import { Vector3 } from 'three';
 import {
-  ALL, create, apply, view, legal, check, setup, dealTo, declareOptions, declarationOf, currentDeclaration, teamOf, ctxOf, KITTY,
+  ALL, create, apply, view, legal, check, setup, dealTo, declareOptions, declarationOf, currentDeclaration, teamOf, partnerOf, ctxOf, KITTY,
   playChoices, buryChoices, levelName
 } from './rules/shengji.js';
 import { isTrump, keyOf, byKey, pointsIn, pointsOf, cardsText, className, trumpText, levelText, sortKey } from './rules/cards.js';
@@ -45,15 +50,26 @@ export function shengjiFit(table) {
 }
 
 export class ShengjiGame extends Controller {
-  /** options: { mode, seed, rules (overrides), match (a saved match to resume) } */
+  /**
+   * options: { mode, seed, rules (overrides), match (a saved match to resume) }; in a room also page (the room page) and pace (room.js's
+   * dealTime and closeTime)
+   */
   constructor(app, options = {}) {
     super(app, options);
     const rules = { ...ruleSettings(), ...(options.rules ?? {}) };
     this.options = { levels: rules.levels ?? 'free', simpleA: !!rules.simpleA, short: !!rules.short };
     this.rng = this.seed ? seededRng(`shengji-${this.seed}`) : cryptoRng();
     this.robots = seatRobots(4, this.seed ? seededRng(`seats-${this.seed}`) : null);
-    this.match = options.match ?? newMatch(this.options);
-    if (!options.match) this.match.first = randomInt(this.rng, 4);
+    this.me = 0; // your seat (in a room, -1 when you watch)
+    this.page = options.page ?? null;
+    this.pace = options.pace ?? null;
+    this.cancelled = false;
+    this.roomNames = null;
+    if (this.page) Object.defineProperty(this, 'match', { get: () => this.page.net.match });
+    else {
+      this.match = options.match ?? newMatch(this.options);
+      if (!options.match) this.match.first = randomInt(this.rng, 4);
+    }
     this.host = createRobotHost({ decide, seeded: !!this.seed, worker: () => new Worker(new URL('./bots/worker.js', import.meta.url), { type: 'module' }) });
     this.state = null;
     this.phase = 'idle';
@@ -95,6 +111,7 @@ export class ShengjiGame extends Controller {
     this.app.actions.el.style.maxWidth = '';
     this.app.stage.onCamera.delete(this.place);
     this.app.stage.onResize.delete(this.place);
+    this.stopDealClock();
     this.table.sjExtra = [];
     sortCtx.ctx = null;
     const t = this.table;
@@ -106,8 +123,22 @@ export class ShengjiGame extends Controller {
     for (let c = 0; c < 108; c++) t.deck.set(c, { mark: 0, dim: 0 });
   }
 
-  name(seat) { return seat === 0 ? 'You' : this.robots[seat].name; }
-  names() { return this.robots.map((r, i) => (i === 0 ? 'You' : r.name)); }
+  name(seat) { return seat === this.me ? 'You' : this.roomNames ? this.roomNames[seat] : this.robots[seat].name; }
+  names() { return [0, 1, 2, 3].map((s) => this.name(s)); }
+  /** Your team (in a room you watch, the team at the bottom of the table) */
+  myTeam() { return teamOf(this.me >= 0 ? this.me : Math.max(0, this.table.seating.me)); }
+
+  /** Your declarations now; in a room, from the cards that have reached you (the masked state holds all 25 from the start) */
+  declareChoices(state) {
+    if (this.me < 0) return [];
+    return declareOptions(this.page && state.phase === 'deal' ? { ...state, hands: { [this.me]: this.dealtHand(state) } } : state, this.me);
+  }
+
+  /** Your cards dealt so far (in a room, as the clock deals them) */
+  dealtHand(state) {
+    const all = state.hands[this.me] ?? [];
+    return this.page && state.phase === 'deal' ? all.slice(0, this.dealtCount?.[this.me] ?? 0) : all;
+  }
 
   // --- the match ---
 
@@ -159,7 +190,7 @@ export class ShengjiGame extends Controller {
     } else {
       await t.shuffle(ALL, this.rng);
       this.check();
-      this.showBanner(`Level ${levelText(level)}`, m.starter < 0 ? 'The first to declare trumps starts' : `${this.name(m.starter)} ${m.starter === 0 ? 'start' : 'starts'}`);
+      this.showBanner(`Level ${levelText(level)}`, m.starter < 0 ? 'The first to declare trumps starts' : `${this.name(m.starter)} ${m.starter === this.me ? 'start' : 'starts'}`);
       state = await this.dealPhase(state);
       this.check();
       if (state.redeal) { this.phase = 'result'; return state; }
@@ -170,7 +201,7 @@ export class ShengjiGame extends Controller {
       const seat = state.turn;
       t.plates.setActing(seat);
       this.phase = state.phase;
-      const move = seat === 0 ? await this.humanMove(state) : await this.robotMove(seat, state);
+      const move = seat === this.me ? await this.humanMove(state) : await this.robotMove(seat, state);
       this.check();
       let res = apply(state, move);
       if (res.error) {
@@ -211,7 +242,7 @@ export class ShengjiGame extends Controller {
     if (state.phase === 'play') this.layBuried(state, true);
     else {
       await this.wait(0.6);
-      if (state.starter === 0) await this.toHand(kitty, { stagger: this.fast ? 0 : 0.05 });
+      if (state.starter === this.me) await this.toHand(kitty, { stagger: this.fast ? 0 : 0.05 });
       else await t.give(state.starter, kitty, { stagger: this.fast ? 0 : 0.05 });
       this.plateNote(state.starter, this.kittyNote());
     }
@@ -277,7 +308,7 @@ export class ShengjiGame extends Controller {
       const res = apply(state, { type: 'deal' });
       state = res.state;
       this.state = state;
-      if (seat !== 0) { t.plates.set(seat, { count: state.hands[seat].length }); state = await this.robotDeclare(seat, state); }
+      if (seat !== this.me) { t.plates.set(seat, { count: state.hands[seat].length }); state = await this.robotDeclare(seat, state); }
       else this.offerDeclare(state);
       if (this.humanDeclare) state = await this.takeHumanDeclare(state);
     }
@@ -292,7 +323,7 @@ export class ShengjiGame extends Controller {
   dealCard(seat, card) {
     const t = this.table;
     let p;
-    if (seat === 0) p = this.toHand([card], { stagger: 0, duration: 0.36, leave: true });
+    if (seat === this.me) p = this.toHand([card], { stagger: 0, duration: 0.36, leave: true });
     else {
       const fan = t.fans.get(seat) ?? [];
       t.fans.set(seat, fan);
@@ -333,7 +364,7 @@ export class ShengjiGame extends Controller {
   /** The Declare buttons: lit when you hold a level card (and can declare), with the pair or the jokers when you have them */
   offerDeclare(state, last = false) {
     if (!this.dealing) return;
-    const opts = declareOptions(state, 0);
+    const opts = this.declareChoices(state);
     const key = JSON.stringify([opts, last]);
     if (key === this.declareKey) return;
     this.declareKey = key;
@@ -352,7 +383,9 @@ export class ShengjiGame extends Controller {
     this.app.actions.ask(buttons, { info }).then((id) => {
       if (!id || !id.startsWith('declare-')) return;
       const cards = opts[Number(id.slice(8))];
-      if (cards) this.humanDeclare = { type: 'declare', seat: 0, cards };
+      // In a room your declaration goes to the room page (ask)
+      if (cards && this.page) this.resolveHuman?.({ type: 'declare', seat: this.me, cards });
+      else if (cards) this.humanDeclare = { type: 'declare', seat: this.me, cards };
       this.declareKey = '';
     });
   }
@@ -481,7 +514,7 @@ export class ShengjiGame extends Controller {
   async humanBury(state) {
     const hand = this.table.hand;
     const ctx = ctxOf(state);
-    const suggestion = chooseBury(view(state, 0), COACH);
+    const suggestion = chooseBury(view(state, this.me), COACH);
     const info = `You start: bury ${KITTY} cards. Points you bury count for the defenders if they win the last trick.`;
     const update = (cards) => {
       const n = cards.length;
@@ -490,10 +523,11 @@ export class ShengjiGame extends Controller {
       const trumps = cards.filter((c) => isTrump(c, ctx)).length;
       this.app.actions.setInfo(n > KITTY ? `That’s ${n}: bury exactly ${KITTY}.` : trumps ? `${info} (Burying trumps is allowed, but they’re your strength.)` : info);
     };
-    const press = (id, cards) => (id === 'bury' && cards.length === KITTY ? { type: 'bury', seat: 0, cards } : null);
+    const press = (id, cards) => (id === 'bury' && cards.length === KITTY ? { type: 'bury', seat: this.me, cards } : null);
     return this.selecting(state, {
       buttons: [
-        { id: 'group', label: 'Group', sub: 'suggests 8', kind: 'ghost', key: 'g', onClick: () => { hand.select(suggestion.cards); toast(suggestion.reason, 3.2); } },
+        // (In a room with hints off, no suggestions)
+        ...(this.page && this.hints === false ? [] : [{ id: 'group', label: 'Group', sub: 'suggests 8', kind: 'ghost', key: 'g', onClick: () => { hand.select(suggestion.cards); toast(suggestion.reason, 3.2); } }]),
         { id: 'sort', label: 'Sort', sub: hand.sort === 'suit' ? 'by suit' : 'by rank', kind: 'ghost', key: 's', onClick: () => this.toggleSort() },
         { id: 'bury', label: 'Bury', kind: 'primary', key: 'Enter', disabled: true, sub: `0 of ${KITTY} picked` }
       ],
@@ -508,33 +542,33 @@ export class ShengjiGame extends Controller {
     const ctx = ctxOf(state);
     const leading = !state.trick.length;
     const lead = leading ? null : classify(state.trick[0].cards, ctx);
-    const can = leading ? hand.cards.slice() : followable(state.hands[0], lead, ctx);
+    const can = leading ? hand.cards.slice() : followable(state.hands[this.me], lead, ctx);
     hand.setDim(loadSettings().dimUnplayable && !leading ? hand.cards.filter((c) => !can.includes(c)) : []);
-    const leadBy = leading ? '' : `${state.trick[0].seat === 0 ? 'your' : `${this.name(state.trick[0].seat)}’s`} ${describe(state.trick[0].cards, ctx).replace(/,.*$/, '').toLowerCase()}`;
+    const leadBy = leading ? '' : `${state.trick[0].seat === this.me ? 'your' : `${this.name(state.trick[0].seat)}’s`} ${describe(state.trick[0].cards, ctx).replace(/,.*$/, '').toLowerCase()}`;
     const base = leading ? 'Your lead: a single, a pair, a tractor, or a throw of top cards.' : `Follow ${leadBy} in ${className(lead.cls)}: ${lead.n} card${lead.n === 1 ? '' : 's'}.`;
-    const hints = this.hintPlays(state);
+    const hints = this.page && this.hints === false ? [] : this.hintPlays(state);
     let hintAt = -1;
     const update = (cards) => {
       const a = this.app.actions;
       if (!cards.length) { a.update('play', { disabled: true, sub: leading ? 'pick cards' : `pick ${lead.n}` }); a.setInfo(base); return; }
-      const err = check(state, { type: 'play', seat: 0, cards });
+      const err = check(state, { type: 'play', seat: this.me, cards });
       if (err) { a.update('play', { disabled: true, sub: shortWhy(err, cards, lead) }); a.setInfo(err); return; }
       const c = classify(cards, ctx);
       a.update('play', { disabled: false, sub: describe(cards, ctx) });
       a.setInfo(leading && c.kind === 'throw' ? 'A throw is checked as you play it: if anyone could beat part of it, that part is played instead and you pay 10 points a card taken back.' : base);
     };
-    const press = (id, cards) => (id === 'play' && !check(state, { type: 'play', seat: 0, cards }) ? { type: 'play', seat: 0, cards } : null);
+    const press = (id, cards) => (id === 'play' && !check(state, { type: 'play', seat: this.me, cards }) ? { type: 'play', seat: this.me, cards } : null);
     const onDouble = (card, resolve) => {
       // The smallest legal play holding the card
-      const options = playChoices(state, 0).filter((p) => p.includes(card)).sort((a, b) => a.length - b.length);
+      const options = playChoices(state, this.me).filter((p) => p.includes(card)).sort((a, b) => a.length - b.length);
       const pick = leading ? [card] : options[0];
-      if (!pick || check(state, { type: 'play', seat: 0, cards: pick })) { this.app.sound.play('pass'); toast(check(state, { type: 'play', seat: 0, cards: [card] }) ?? 'Pick the cards, then Play.'); return; }
+      if (!pick || check(state, { type: 'play', seat: this.me, cards: pick })) { this.app.sound.play('pass'); toast(check(state, { type: 'play', seat: this.me, cards: [card] }) ?? 'Pick the cards, then Play.'); return; }
       hand.select(pick);
-      resolve({ type: 'play', seat: 0, cards: pick });
+      resolve({ type: 'play', seat: this.me, cards: pick });
     };
     return this.selecting(state, {
       buttons: [
-        { id: 'hint', label: 'Hint', kind: 'ghost', key: 'h', onClick: () => { if (!hints.length) return; hintAt = (hintAt + 1) % hints.length; hand.select(hints[hintAt]); } },
+        ...(this.page && this.hints === false ? [] : [{ id: 'hint', label: 'Hint', kind: 'ghost', key: 'h', onClick: () => { if (!hints.length) return; hintAt = (hintAt + 1) % hints.length; hand.select(hints[hintAt]); } }]),
         { id: 'sort', label: 'Sort', sub: hand.sort === 'suit' ? 'by suit' : 'by rank', kind: 'ghost', key: 's', onClick: () => this.toggleSort() },
         { id: 'play', label: 'Play', kind: 'primary', key: 'Enter', disabled: true, sub: leading ? 'pick cards' : `pick ${lead.n}` }
       ],
@@ -545,10 +579,10 @@ export class ShengjiGame extends Controller {
   /** Hint: the coach's play first, then the other plays it rated */
   hintPlays(state) {
     try {
-      const v = view(state, 0);
+      const v = view(state, this.me);
       const m = decide(v, { level: COACH_LEVEL, persona: COACH, seed: `hint-${this.moves}` });
       const first = m?.cards ? [m.cards] : [];
-      const rest = playChoices(state, 0).filter((p) => !check(state, { type: 'play', seat: 0, cards: p }) && !(first[0] && sameSet(p, first[0])));
+      const rest = playChoices(state, this.me).filter((p) => !check(state, { type: 'play', seat: this.me, cards: p }) && !(first[0] && sameSet(p, first[0])));
       return [...first, ...rest].slice(0, 12);
     } catch { return []; }
   }
@@ -562,9 +596,9 @@ export class ShengjiGame extends Controller {
 
   refreshDim() {
     const s = this.state;
-    if (!s || !this.waiting || s.phase !== 'play' || s.turn !== 0 || !s.trick.length) return;
+    if (!s || !this.waiting || s.phase !== 'play' || s.turn !== this.me || !s.trick.length) return;
     const ctx = ctxOf(s);
-    const can = followable(s.hands[0], classify(s.trick[0].cards, ctx), ctx);
+    const can = followable(s.hands[this.me], classify(s.trick[0].cards, ctx), ctx);
     const hand = this.table.hand;
     hand.setDim(loadSettings().dimUnplayable ? hand.cards.filter((c) => !can.includes(c)) : []);
   }
@@ -575,11 +609,18 @@ export class ShengjiGame extends Controller {
     const t = this.table;
     const ctx = ctxOf(state);
     let turns = this.turns;
+    if (this.page) { this.state = state; this.phase = state.over ? 'result' : state.phase; }
     for (const e of events) {
       this.check();
       if (this.turns !== turns) { turns = this.turns; this.snapLayout(); }
+      // In a room the deal runs on the clock: a declaration deals the cards up to it first, anything else the whole deal
+      if (this.page && e.type === 'declare') await this.dealThrough(Math.max(...e.cards.map((c) => state.deck.indexOf(c))));
+      else if (this.page) await this.dealThrough(99);
       if (e.type === 'declare') {
         await this.showDeclare(e, state);
+      } else if (e.type === 'redeal' && this.page) {
+        toast('Nobody declared trumps: the cards are dealt again.', 2.6);
+        announce('Nobody declared trumps: the cards are dealt again.');
       } else if (e.type === 'flip') {
         toast(`Nobody declared: the kitty is turned up. The ${cardText(e.card)} makes ${SUIT_NAMES[e.trump]} trumps.`, 3);
         for (const [k, c] of e.cards.entries()) {
@@ -595,7 +636,7 @@ export class ShengjiGame extends Controller {
       } else if (e.type === 'buried') {
         await this.layBuried(state);
         this.plateNote(e.seat, 'Buried 8');
-        announce(`${this.name(e.seat)} ${e.seat === 0 ? 'bury' : 'buries'} eight cards.`);
+        announce(`${this.name(e.seat)} ${e.seat === this.me ? 'bury' : 'buries'} eight cards.`);
       } else if (e.type === 'throw-failed') {
         await this.showFailedThrow(e, state);
       } else if (e.type === 'play') {
@@ -607,8 +648,8 @@ export class ShengjiGame extends Controller {
         this.trickCards.push(...e.cards);
         this.applyTrumpMarks(state, e.cards);
         if (e.lead) this.plateNote(e.seat, KIND_NOTE[e.kind] ?? '');
-        t.plates.set(e.seat, { count: e.seat === 0 ? null : state.hands[e.seat].length });
-        announce(`${this.name(e.seat)} ${e.seat === 0 ? 'play' : 'plays'} ${describe(e.cards, ctx)}`);
+        t.plates.set(e.seat, { count: e.seat === this.me ? null : state.hands[e.seat].length });
+        announce(`${this.name(e.seat)} ${e.seat === this.me ? 'play' : 'plays'} ${describe(e.cards, ctx)}`);
         await this.wait(0.05);
       } else if (e.type === 'trick') {
         await this.collectTrick(e, state);
@@ -617,6 +658,7 @@ export class ShengjiGame extends Controller {
       }
     }
     if (this.turns !== turns) this.snapLayout();
+    if (this.page) this.updateHud();
   }
 
   /** A declaration: the cards go face up on the table in front of the seat; an overruled one stays, dimmed */
@@ -630,7 +672,7 @@ export class ShengjiGame extends Controller {
     for (const [seat, cards] of this.declared) for (const c of cards) t.deck.set(c, { dim: 0.55 });
     const all = [...shown, ...fresh];
     this.declared.set(e.seat, all);
-    if (e.seat === 0) t.hand.remove(fresh);
+    if (e.seat === this.me) t.hand.remove(fresh);
     else {
       const fan = t.fans.get(e.seat) ?? [];
       t.fans.set(e.seat, fan.filter((c) => !fresh.includes(c)));
@@ -649,8 +691,8 @@ export class ShengjiGame extends Controller {
     this.plateNote(e.seat, e.overruled ? `${what}!` : what);
     this.app.sound.play('select');
     const by = this.name(e.seat);
-    const msg = e.overruled ? `${by} ${e.seat === 0 ? 'overrule' : 'overrules'} with ${e.kind === 'jokers' ? 'a pair of jokers: no trumps' : `a pair: ${SUIT_NAMES[e.suit]} are trumps`}.`
-      : `${by} ${e.seat === 0 ? 'declare' : 'declares'} ${e.suit < 0 ? 'no trumps' : SUIT_NAMES[e.suit]}${e.first ? ` and ${e.seat === 0 ? 'start' : 'starts'}` : ''}.`;
+    const msg = e.overruled ? `${by} ${e.seat === this.me ? 'overrule' : 'overrules'} with ${e.kind === 'jokers' ? 'a pair of jokers: no trumps' : `a pair: ${SUIT_NAMES[e.suit]} are trumps`}.`
+      : `${by} ${e.seat === this.me ? 'declare' : 'declares'} ${e.suit < 0 ? 'no trumps' : SUIT_NAMES[e.suit]}${e.first ? ` and ${e.seat === this.me ? 'start' : 'starts'}` : ''}.`;
     toast(msg, 2.2);
     announce(msg);
     this.updateHud();
@@ -667,8 +709,8 @@ export class ShengjiGame extends Controller {
     const back = [];
     for (const [seat, cards] of this.declared) {
       for (const c of cards) t.deck.set(c, { dim: 0 });
-      if (seat !== 0) for (const c of cards) t.setFace(c, null);
-      back.push(seat === 0 ? this.toHand(cards, { stagger: 0.02 }) : t.give(seat, cards, { stagger: 0.02 }));
+      if (seat !== this.me) for (const c of cards) t.setFace(c, null);
+      back.push(seat === this.me ? this.toHand(cards, { stagger: 0.02 }) : t.give(seat, cards, { stagger: 0.02 }));
     }
     await Promise.all(back);
     this.declared.clear();
@@ -676,14 +718,14 @@ export class ShengjiGame extends Controller {
     this.applyTrumpMarks(state);
     this.markRoles();
     this.updateHud();
-    this.showBanner(`Level ${levelText(state.level)}`, `${state.trump < 0 ? 'No trumps' : `${SUITS[state.trump]} trumps`} · ${this.name(e.seat)} ${e.seat === 0 ? 'start' : 'starts'}`);
-    announce(`${trumpText(state.trump)}. ${this.name(e.seat)} ${e.seat === 0 ? 'take' : 'takes'} the kitty.`);
+    this.showBanner(`Level ${levelText(state.level)}`, `${state.trump < 0 ? 'No trumps' : `${SUITS[state.trump]} trumps`} · ${this.name(e.seat)} ${e.seat === this.me ? 'start' : 'starts'}`);
+    announce(`${trumpText(state.trump)}. ${this.name(e.seat)} ${e.seat === this.me ? 'take' : 'takes'} the kitty.`);
     await this.wait(0.5);
-    if (e.seat === 0) t.hand.reserve(state.hands[0].length);
-    for (const c of e.cards) if (e.seat !== 0) t.setFace(c, null);
-    if (e.seat === 0) await this.toHand(e.cards, { stagger: this.fast ? 0 : 0.05 });
+    if (e.seat === this.me) t.hand.reserve(state.hands[this.me].length);
+    for (const c of e.cards) if (e.seat !== this.me) t.setFace(c, null);
+    if (e.seat === this.me) await this.toHand(e.cards, { stagger: this.fast ? 0 : 0.05 });
     else await t.give(e.seat, e.cards, { stagger: this.fast ? 0 : 0.05 });
-    t.plates.set(e.seat, { count: e.seat === 0 ? null : state.hands[e.seat].length });
+    t.plates.set(e.seat, { count: e.seat === this.me ? null : state.hands[e.seat].length });
     this.plateNote(e.seat, this.kittyNote());
   }
 
@@ -692,16 +734,16 @@ export class ShengjiGame extends Controller {
     const t = this.table;
     const cards = state.buried;
     const seat = state.starter;
-    if (seat === 0) t.hand.remove(cards);
+    if (seat === this.me) t.hand.remove(cards);
     else t.fans.set(seat, (t.fans.get(seat) ?? []).filter((c) => !cards.includes(c)));
     for (const c of cards) { t.setFace(c, null); t.deck.set(c, { visible: true, dim: 0, glow: 0 }); }
     const poses = cards.map((c, k) => this.kittyPose(seat, k));
-    if (seat === 0) t.hand.reserve(state.hands[0].length);
+    if (seat === this.me) t.hand.reserve(state.hands[this.me].length);
     this.setExtra();
     if (snap) { cards.forEach((c, k) => t.deck.set(c, poses[k])); return Promise.resolve(); }
     const moves = [t.move(cards, poses, { duration: this.fast ? 0.05 : 0.35, stagger: 0.02 })];
-    if (seat !== 0) moves.push(t.layFan(seat));
-    t.plates.set(seat, { count: seat === 0 ? null : state.hands[seat].length });
+    if (seat !== this.me) moves.push(t.layFan(seat));
+    t.plates.set(seat, { count: seat === this.me ? null : state.hands[seat].length });
     return Promise.all(moves);
   }
 
@@ -713,7 +755,7 @@ export class ShengjiGame extends Controller {
     const tried = e.tried;
     for (const c of tried) t.setFace(c, c % 54);
     await t.play(e.seat, tried, this.playPoses(e.seat, tried, ctx), { duration: this.fast ? 0.05 : 0.3 });
-    const msg = `${who}${e.seat === 0 ? 'r' : '’s'} throw fails: ${this.name(e.by)} could beat the ${cardsText(e.cards, ctx)}. ${e.seat === 0 ? 'You play' : `${who} plays`} that instead, and ${e.penalty} points go to the ${e.defender ? 'declarers' : 'defenders'}.`;
+    const msg = `${who}${e.seat === this.me ? 'r' : '’s'} throw fails: ${this.name(e.by)} could beat the ${cardsText(e.cards, ctx)}. ${e.seat === this.me ? 'You play' : `${who} plays`} that instead, and ${e.penalty} points go to the ${e.defender ? 'declarers' : 'defenders'}.`;
     toast(msg, 3.6);
     announce(msg);
     this.app.sound.play('pass');
@@ -721,7 +763,7 @@ export class ShengjiGame extends Controller {
     await this.wait(1.4);
     t.glow([]);
     const backCards = tried.filter((c) => !e.cards.includes(c));
-    if (e.seat === 0) await this.toHand(backCards, { stagger: 0.02 });
+    if (e.seat === this.me) await this.toHand(backCards, { stagger: 0.02 });
     else { for (const c of backCards) t.setFace(c, null); await t.give(e.seat, backCards, { stagger: 0.02 }); }
     this.updateHud(e.points);
   }
@@ -732,7 +774,7 @@ export class ShengjiGame extends Controller {
     const winCards = e.plays.find((p) => p.seat === e.winner).cards;
     t.glow(winCards, 0.5);
     this.plateNote(e.winner, e.defenders && e.points ? `+${e.points}` : 'Wins');
-    announce(`${this.name(e.winner)} ${e.winner === 0 ? 'win' : 'wins'} the trick${e.points ? ` with ${e.points} points${e.defenders ? ' for the defenders' : ''}` : ''}.`);
+    announce(`${this.name(e.winner)} ${e.winner === this.me ? 'win' : 'wins'} the trick${e.points ? ` with ${e.points} points${e.defenders ? ' for the defenders' : ''}` : ''}.`);
     if (e.defenders && e.points) this.flashTally(e.points);
     await this.wait(this.fast ? 0.05 : 0.75);
     t.glow([]);
@@ -829,7 +871,7 @@ export class ShengjiGame extends Controller {
   /** Each side's won cards, face down in a pile: yours bottom right, theirs top left */
   pilePose(team, n) {
     const tall = portrait(this.table);
-    const dir = team === 0 ? 1 : -1;
+    const dir = team === this.myTeam() ? 1 : -1;
     const scale = tall ? 0.5 : 0.7;
     const x = dir * (tall ? 0.125 : 0.3), z = dir * (tall ? 0.105 : 0.17);
     const j = n % 4, layer = Math.floor(n / 4);
@@ -843,7 +885,7 @@ export class ShengjiGame extends Controller {
     const tall = portrait(t);
     for (let s = 0; s < 4; s++) add(this.trickSpot(s), CARD_W * (tall ? 1.7 : 2.4), CARD_H * (tall ? 0.85 : 1));
     // Upright, your plate and the HUD sit just above your hand: keep your trick card clear of them
-    if (tall) { const me = this.trickSpot(0); pts.push(new Vector3(me.x, FELT_Y, me.z + CARD_H * 1.3)); }
+    if (tall) { const me = this.trickSpot(t.seating.me); pts.push(new Vector3(me.x, FELT_Y, me.z + CARD_H * 1.3)); }
     for (const team of [0, 1]) add(this.pilePose(team, 0).pos, CARD_W * 0.7, CARD_H * 0.7);
     const st = this.state?.starter ?? -1;
     if (st >= 0 && this.state?.phase !== 'deal') add(this.kittyPose(st, 0).pos, CARD_W * 0.8, CARD_H * 0.6);
@@ -900,7 +942,7 @@ export class ShengjiGame extends Controller {
   /** A word under a seat's name; your plate changing size moves the HUD beside it */
   plateNote(seat, note) {
     this.table.plates.set(seat, { note });
-    if (seat === 0) this.placeUi();
+    if (seat === this.table.seating.me) this.placeUi();
   }
 
   clearNotes() {
@@ -913,7 +955,7 @@ export class ShengjiGame extends Controller {
     if (!s) return;
     for (let seat = 0; seat < 4; seat++) {
       const role = s.starter >= 0 && seat === s.starter ? 'Starter' : '';
-      this.table.plates.set(seat, { role, count: seat === 0 ? null : s.hands[seat].length });
+      this.table.plates.set(seat, { role, count: seat === this.me ? null : s.hands[seat].length });
     }
     this.placeUi();
   }
@@ -964,14 +1006,18 @@ export class ShengjiGame extends Controller {
     const points = pointsNow ?? s.points;
     const pct = Math.max(0, Math.min(100, (points / 160) * 100));
     const red = s.trump === 1 || s.trump === 2;
-    const us = `${levelText(m.levels[0])}`, them = `${levelText(m.levels[1])}`;
+    const mine = this.myTeam();
+    const us = `${levelText(Math.min(12, m.levels[mine]))}`, them = `${levelText(Math.min(12, m.levels[1 - mine]))}`;
+    // Watching a room: the sides by the bottom seat and the seat after it
+    const bottom = Math.max(0, this.table.seating.me);
+    const sides = this.me >= 0 ? ['you', 'them'] : [this.name(bottom), this.name((bottom + 1) % 4)].map((n) => `${n}’s side`);
     el.replaceChildren(
       h('div', { class: 'line1' }, h('b', {}, `Level ${lv}`), ' · ', h('b', { class: red ? 'red' : '' }, trump)),
-      h('div', { class: 'line2' }, decl === null ? 'Starter: the first to declare' : `${this.name(starter)} ${starter === 0 ? 'start' : 'starts'} · you ${decl === 0 ? 'declare' : 'defend'}`),
+      h('div', { class: 'line2' }, decl === null ? 'Starter: the first to declare' : `${this.name(starter)} ${starter === this.me ? 'start' : 'starts'}${this.me >= 0 ? ` · you ${decl === mine ? 'declare' : 'defend'}` : ''}`),
       h('div', { class: 'tally', title: 'The defenders’ points: 80 wins them the hand' },
         h('span', { class: 'row' }, h('span', { class: 'lbl' }, `Defenders ${points}`), h('small', {}, points >= 80 ? 'past 80' : 'need 80')),
         h('span', { class: 'bar' }, h('i', { style: { width: `${pct}%` } }), h('em', { style: { left: '50%' } }))),
-      h('div', { class: 'line3' }, `Levels: you ${us} · them ${them}`)
+      h('div', { class: 'line3' }, `Levels: ${sides[0]} ${us} · ${sides[1]} ${them}`)
     );
     this.placeUi();
   }
@@ -989,11 +1035,11 @@ export class ShengjiGame extends Controller {
     let beside = tall;
     if (!tall && !hud.hidden) {
       const r = hud.getBoundingClientRect();
-      beside = t.plates.els.some((el, seat) => seat !== 0 && !el.hidden && overlaps(r, el.getBoundingClientRect(), 6));
+      beside = t.plates.els.some((el, seat) => seat !== t.seating.me && !el.hidden && overlaps(r, el.getBoundingClientRect(), 6));
     }
     if (beside) {
       hud.classList.add('compact');
-      const mine = t.plates.els[0];
+      const mine = t.plates.els[t.seating.me];
       const r = mine && !mine.hidden ? mine.getBoundingClientRect() : { right: 10, top: t.hand.bandTop() - 60 };
       hud.style.left = `${Math.round(r.right + 8)}px`;
       hud.style.top = `${Math.round(Math.min(r.top, t.hand.bandTop() - (hud.offsetHeight || 70) - 6))}px`;
@@ -1104,6 +1150,345 @@ export class ShengjiGame extends Controller {
     };
   }
 
+  // --- in a room: shared/src/net/room-page.js draws this page's masked state through these ---
+
+  /** The seats: `me` drawn at the bottom, `hand` the seat whose cards are your hand (-1 watching), each seat's name and colour */
+  seatRoom({ me, hand, names, colors }) {
+    const t = this.table;
+    this.me = hand;
+    this.roomNames = names.slice();
+    this.roomColors = colors.slice();
+    t.setSeats(4, { me, hand, direction: 'ccw' });
+    t.pillows.colour?.(Object.fromEntries(colors.map((c, s) => [t.seating.place(s), c])));
+    const partner = hand >= 0 ? partnerOf(hand) : -1;
+    names.forEach((name, s) => t.plates.set(s, { name: s === hand ? `${name} (you)` : name, color: colors[s], count: null, note: '', role: '', tag: s === partner ? 'partner' : '', out: false, winner: false, acting: false }));
+    this.placeUi();
+  }
+
+  /** Another player sat down or left: the plates, the pillows and the HUD's names */
+  seatNames({ names, colors, hand }) {
+    const t = this.table;
+    this.roomNames = names.slice();
+    this.roomColors = colors.slice();
+    names.forEach((name, s) => t.plates.set(s, { name: s === hand ? `${name} (you)` : name, color: colors[s] }));
+    t.pillows.colour?.(Object.fromEntries(colors.map((c, s) => [t.seating.place(s), c])));
+    this.updateHud();
+  }
+
+  /** A new hand on this page: what the last one left is cleared */
+  beginRoomHand(state) {
+    const t = this.table;
+    this.stopDealClock();
+    this.state = state;
+    this.phase = state.over ? 'result' : state.phase;
+    this.declared = new Map();
+    this.trickCards = [];
+    this.pileCount = [0, 0];
+    this.inFlight = new Map();
+    this.moving.clear();
+    this.flights = [];
+    this.dealEnd = Promise.resolve();
+    this.dealtK = 0;
+    this.dealtCount = [0, 0, 0, 0];
+    t.trails?.set(false);
+    this.wasTall = portrait(t);
+    sortCtx.ctx = state.trump !== null && state.phase !== 'deal' ? ctxOf(state) : { level: state.level, trump: -1 };
+    t.hand.setSort(t.hand.sort);
+    t.hand.reserve(Math.max(25, this.me >= 0 ? state.hands[this.me].length : 0));
+    t.glow([]);
+    t.plates.clearNotes();
+    for (let s = 0; s < 4; s++) t.plates.set(s, { count: s === this.me ? null : 0, role: '', winner: false, out: false });
+  }
+
+  /** The deal's server time (null until this page has the deal's ruling) */
+  dealStart() {
+    const h = this.page?.net.hand;
+    return h && h.k >= 1 && Number.isFinite(h.dealTs) ? h.dealTs : null;
+  }
+
+  /** The deck squared up in the middle from deck place `from` on (top first), face down; the kitty is the last 8 */
+  layDeck(state, from = 0) {
+    const t = this.table;
+    const deck = state.deck;
+    for (let k = from; k < deck.length; k++) {
+      t.setFace(deck[k], null);
+      t.deck.set(deck[k], { ...t.stackPose(deck.length - 1 - k), visible: true, dim: 0, glow: 0 });
+    }
+  }
+
+  /** The shuffle, the level, then the deal on the room's clock (it runs on while the declarations come in) */
+  async dealShow(state) {
+    const t = this.table;
+    this.beginRoomHand(state);
+    t.fans.clear();
+    this.setExtra();
+    this.updateHud();
+    await t.shuffle(ALL, this.rng);
+    this.check();
+    t.hand.set([]);
+    t.fans.clear();
+    this.layDeck(state);
+    for (const c of ALL) t.deck.set(c, { dim: 0 });
+    this.applyTrumpMarks(state);
+    this.showBanner(`Level ${levelText(state.level)}`, state.starter < 0 ? 'The first to declare trumps starts' : `${this.name(state.starter)} ${state.starter === this.me ? 'start' : 'starts'}`);
+    this.startDealClock();
+  }
+
+  /** The deal: each card leaves the deck when the room's clock reaches its time (a few at a time when this page is behind) */
+  startDealClock() {
+    this.stopDealClock();
+    const clock = { timer: 0 };
+    this.dealClock = clock;
+    this.table.trails?.set(true, { width: 0.005 });
+    const step = () => {
+      if (this.dealClock !== clock) return;
+      this.dealDue();
+      if (this.dealClock === clock) clock.timer = setTimeout(step, 40);
+    };
+    step();
+  }
+
+  stopDealClock() {
+    if (this.dealClock) clearTimeout(this.dealClock.timer);
+    this.dealClock = null;
+  }
+
+  /** Deals the cards the clock has reached (at most `most` at once), and every card up to deck place `upTo` */
+  dealDue({ upTo = -1, most = 3 } = {}) {
+    const s = this.state, t = this.table, start = this.dealStart();
+    if (!s || !this.dealClock || s.phase === undefined) return;
+    const now = this.page.room.now();
+    let n = 0, mine = false;
+    while (this.dealtK < 100 && (this.dealtK <= upTo || (start !== null && n < most && this.pace.dealTime(start, this.dealtK) <= now))) {
+      const k = this.dealtK++;
+      n++;
+      const seat = dealTo(s, k);
+      this.dealtCount[seat]++;
+      this.flights.push(this.dealCard(seat, s.deck[k]));
+      if (seat === this.me) mine = true;
+      else t.plates.set(seat, { count: this.dealtCount[seat] });
+    }
+    if (this.dealtK >= 100) this.endDealClock();
+    if (mine || this.dealtK >= 100) this.offerDeclare(this.state, this.dealtK >= 100);
+  }
+
+  /** The last card is out: once they land, the fans close up */
+  endDealClock() {
+    this.stopDealClock();
+    const flights = this.flights;
+    this.flights = [];
+    const state = this.state;
+    this.dealEnd = Promise.all(flights).then(() => {
+      if (this.state !== state && this.state?.deck?.[0] !== state.deck[0]) return;
+      const t = this.table;
+      t.trails?.set(false);
+      for (let seat = 0; seat < 4; seat++) if (seat !== this.me) t.layFan(seat);
+      t.hand.relayout();
+    });
+  }
+
+  /** Before an event: the cards up to deck place k dealt now (a declaration's own), or the whole deal (99), landed */
+  async dealThrough(k) {
+    if (this.dealClock) this.dealDue({ upTo: k });
+    if (k >= 99) await this.dealEnd;
+  }
+
+  /** The table laid out from a masked state at once: on joining, sitting down, and catching up (in the deal, as far as the clock has come) */
+  lay(state) {
+    const t = this.table;
+    this.beginRoomHand(state);
+    const deal = state.phase === 'deal';
+    // In the deal: the cards the clock has reached, and at least every declared card
+    let dealt = 100;
+    const start = this.dealStart();
+    if (deal) {
+      const now = this.page.room.now();
+      dealt = 0;
+      if (start !== null) while (dealt < 100 && this.pace.dealTime(start, dealt) <= now) dealt++;
+      for (const d of state.declarations) for (const c of d.cards) dealt = Math.max(dealt, state.deck.indexOf(c) + 1);
+    }
+    this.dealtK = dealt;
+    for (let k = 0; k < dealt; k++) this.dealtCount[dealTo(state, k)]++;
+    // Declarations lie face up in front of their seats until the deal closes (the overruled ones dimmed)
+    if (deal) for (const d of state.declarations) this.declared.set(d.seat, [...new Set([...(this.declared.get(d.seat) ?? []), ...d.cards])]);
+    const shown = new Set([...this.declared.values()].flat());
+    const held = (seat) => (deal ? state.hands[seat].slice(0, this.dealtCount[seat]) : state.hands[seat]).filter((c) => !shown.has(c));
+    t.fans.clear();
+    for (let seat = 0; seat < 4; seat++) {
+      if (seat === this.me) continue;
+      const cards = held(seat);
+      t.fans.set(seat, cards.slice());
+      const n = deal && dealt < 100 ? 25 : cards.length;
+      cards.forEach((c, k) => { t.setFace(c, null); t.deck.set(c, { ...t.fanPose(seat, k, n), visible: true, glow: 0, dim: 0 }); });
+      t.plates.set(seat, { count: deal ? this.dealtCount[seat] : state.hands[seat].length });
+    }
+    if (this.me >= 0) {
+      const cards = held(this.me);
+      for (const c of cards) { t.setFace(c, c % 54); t.deck.set(c, { visible: true, glow: 0, dim: 0 }); }
+      t.hand.set(cards);
+    } else t.hand.set([]);
+    if (deal) this.layDeck(state, dealt);
+    const last = currentDeclaration(state);
+    for (const cards of this.declared.values()) for (const c of cards) { t.setFace(c, c % 54); t.deck.set(c, { visible: true, glow: 0, dim: last?.cards.includes(c) ? 0 : 0.55 }); }
+    // The trick, the sides' piles, the buried eight (face up at the end)
+    this.trickCards = state.trick.flatMap((p) => p.cards);
+    for (const c of this.trickCards) { t.setFace(c, c % 54); t.deck.set(c, { visible: true, glow: 0, dim: 0 }); }
+    for (const tr of state.tricks) {
+      for (const p of tr.plays) for (const c of p.cards) { t.setFace(c, null); t.deck.set(c, { visible: true, glow: 0, dim: 0 }); }
+      this.pileCount[teamOf(tr.winner)] += tr.plays.reduce((n, p) => n + p.cards.length, 0);
+    }
+    for (const c of state.buried) { t.setFace(c, state.over ? c % 54 : null); t.deck.set(c, { visible: true, glow: 0, dim: 0 }); }
+    sortCtx.ctx = state.trump !== null && !deal ? ctxOf(state) : { level: state.level, trump: state.trump ?? -1 };
+    t.hand.setSort(t.hand.sort);
+    this.applyTrumpMarks(state);
+    this.snapLayout();
+    if (!deal) this.markRoles();
+    else for (const [seat, cards] of this.declared) {
+      const d = state.declarations.findLast((x) => x.seat === seat);
+      const what = d.suit < 0 ? 'No trumps' : `${SUITS[d.suit]} trumps`;
+      this.plateNote(seat, what);
+    }
+    if (state.starter >= 0 && !deal && !state.over) this.plateNote(state.starter, state.phase === 'bury' ? this.kittyNote() : 'Starter');
+    if (deal && dealt < 100) this.startDealClock();
+    // Declare buttons up when the table was laid again (a catch-up): lit for the cards dealt now
+    if (deal && this.dealing) { this.declareKey = ''; this.offerDeclare(state, dealt >= 100); }
+    this.updateHud();
+    t.plates.setActing(state.over || deal ? -1 : state.turn);
+    t.changed();
+  }
+
+  /** Your chance in a room: Declare during the deal (live as your cards come), else your burial or your play; null if it's taken away */
+  async ask(state) {
+    this.state = state;
+    this.cancelled = false;
+    try {
+      return state.phase === 'deal' ? await this.askDeclare(state) : await this.humanMove(state);
+    } catch (error) {
+      if (error instanceof Stopped) return null;
+      throw error;
+    }
+  }
+
+  askDeclare(state) {
+    this.dealing = true;
+    this.declareKey = '';
+    const move = new Promise((resolve) => {
+      this.resolveHuman = resolve;
+      this.offerDeclare(state, this.dealtK >= 100);
+    });
+    return move.finally(() => {
+      this.resolveHuman = null;
+      this.dealing = false;
+      this.waiting = false;
+      this.declareKey = '';
+      this.app.actions.hide();
+    });
+  }
+
+  cancelAsk() {
+    this.cancelled = true;
+    this.resolveHuman?.(null);
+    this.app.actions.cancel?.();
+  }
+
+  /** A robot's burial or play on the dealing page: a Normal robot, from the seat's view (it declares through ROOM.openMove) */
+  async decideFor(seat, v, { persona }) {
+    const lead = v.phase === 'play' && !v.trick.length;
+    const [move] = await Promise.all([
+      this.host.decide(v, { level: DIFFICULTIES.normal, persona, seed: null }),
+      this.think(seat, v.phase === 'bury' ? 0.8 : lead ? 0.6 : 0.35)
+    ]);
+    return move?.cards ? { type: move.type, seat, cards: move.cards.slice() } : null;
+  }
+
+  /** Each seat's tag (deals, away, robot playing; else your partner's) and who is to play */
+  plates({ tags, acting }) {
+    const partner = this.me >= 0 ? partnerOf(this.me) : -1;
+    tags.forEach((tag, s) => this.table.plates.set(s, { tag: tag || (s === partner ? 'partner' : '') }));
+    this.table.plates.setActing(acting);
+  }
+
+  /** A side, as you see it: you and your partner, them; watching, its two players */
+  sideName(team, names) {
+    if (this.me >= 0) return team === teamOf(this.me) ? 'You and your partner' : `${names[team]} and ${names[team + 2]}`;
+    return `${names[team]} and ${names[team + 2]}`;
+  }
+
+  /** The hand's result card in a room: the points, the kitty, the levels after it */
+  resultCard({ state: s, names, me, next }) {
+    const m = this.match;
+    const row = m.hands[m.hands.length - 1];
+    const n = names.map((x, i) => (i === me ? 'You' : x));
+    if (!row || row.redeal) return showResult(this.app, { title: 'Dealt again', sub: 'Nobody declared trumps in the first hand, so the cards are dealt again.', rows: [], next });
+    const mine = this.myTeam();
+    const watching = me < 0;
+    const weDeclared = teamOf(row.starter) === mine, weRose = row.team === mine;
+    const pts = Math.max(0, row.points);
+    const title = watching
+      ? (row.won ? `${this.sideName(row.team, names)} went past A` : row.defendersWin ? `The defenders took ${row.points}` : `The declarers held them to ${pts}`)
+      : row.won ? (weRose ? 'You went past A!' : 'They went past A')
+        : row.defendersWin ? (weDeclared ? `The defenders took ${row.points}` : `You took ${row.points} points!`)
+          : (weDeclared ? `You held them to ${pts}` : `Only ${pts} for you`);
+    const who = watching ? this.sideName(row.team, names) : weRose ? 'You' : 'They';
+    const sub = `${bandText(row.points)}${row.by ? ` ${who} go from ${levelText(row.from)} to ${levelText(Math.min(12, row.to))}${row.to > 12 ? ' and past A' : ''}.` : ''}${row.stopped ? ' (A level that must be played stopped the rise.)' : ''}`;
+    const lv = (x) => `${levelText(Math.min(12, x))}${x > 12 ? '+' : ''}`;
+    const rows = [
+      ['Trumps', `Level ${levelText(row.level)}, ${trumpText(row.trump)}`],
+      ['Declarers', `${this.sideName(teamOf(row.starter), names)} (${n[row.starter]} started)`],
+      ['Defenders’ points', `${row.points}`, watching ? '' : row.defendersWin === !weDeclared ? 'plus' : 'minus']
+    ];
+    if (row.kittyBonus) rows.push(['… from the kitty', `${pointsIn(s.buried)} × ${s.multiplier} = ${row.kittyBonus}`]);
+    if (s.penalties.length) rows.push(['Throw penalties', s.penalties.map((p) => `${n[p.seat]} ${p.penalty}`).join(', ')]);
+    rows.push(['Levels', watching ? `${n[0]}’s side ${lv(m.levels[0])} · ${n[1]}’s side ${lv(m.levels[1])}` : `You ${lv(m.levels[mine])} · them ${lv(m.levels[1 - mine])}`]);
+    if (!m.over) rows.push(['Next', `${n[row.nextStarter]} ${row.nextStarter === me ? 'start' : 'starts'} at level ${levelText(Math.min(12, m.levels[teamOf(row.nextStarter)]))}`]);
+    return showResult(this.app, { title, sub, rows, why: loadSettings().hints && this.hints !== false ? explainHand(s, row, n, me) : null, next });
+  }
+
+  /** The score sheet in a room: each hand's starter, trumps and points, and both sides' levels after it */
+  roomSheet({ match: m, names }) {
+    const mine = this.myTeam();
+    const label = (team) => (this.me >= 0 ? (team === mine ? 'You' : 'Them') : `${names[team]}’s side`);
+    const lv = (x) => `${levelText(Math.min(12, x))}${x > 12 ? '+' : ''}`;
+    const rows = m.hands.map((r, i) => (r.redeal ? [`Hand ${i + 1}`, 'Dealt again', '', '', '', '']
+      : [`Hand ${i + 1}`, names[r.starter], `${levelText(r.level)} ${r.trump === null || r.trump === undefined ? '' : r.trump < 0 ? 'NT' : SUITS[r.trump]}`, String(r.points), lv(r.levels[mine]), lv(r.levels[1 - mine])]));
+    return {
+      title: 'Score sheet', sub: `Levels from ${this.options.short ? '10' : '2'}: the first side past A wins. Defenders need 80 points.`,
+      body: sheetBox({ columns: ['Starter', 'Trumps', 'Points', label(mine), label(1 - mine)], rows, totals: ['', '', '', lv(m.levels[mine]), lv(m.levels[1 - mine])] })
+    };
+  }
+
+  /** The match's result in a room: a side wins */
+  matchCard({ match: m, names, me }) {
+    const won = me >= 0 && m.winner === teamOf(me);
+    const mine = this.myTeam();
+    const lv = (x) => `${levelText(Math.min(12, x))}${x > 12 ? '+' : ''}`;
+    return {
+      won, title: won ? `You and ${names[partnerOf(me)]} won the match!` : `${names[m.winner]} and ${names[m.winner + 2]} won the match`,
+      sub: `After ${m.hands.length} hand${m.hands.length === 1 ? '' : 's'}, they went past A.`,
+      rows: [mine, 1 - mine].map((team) => [this.sideName(team, names), lv(m.levels[team]), team === m.winner ? 'plus' : ''])
+    };
+  }
+
+  /** For the room checks: what the table draws against the state (after the deal: in it, the hands fill as the clock deals) */
+  drawnProblems() {
+    const s = this.state, t = this.table, out = [];
+    if (!s || s.phase === 'deal' || this.dealClock) return out;
+    const me = this.me;
+    const list = (a) => a.slice().sort((x, y) => x - y).join(',');
+    if (me >= 0 && list(t.hand.cards) !== list(s.hands[me])) out.push(`your hand ${list(t.hand.cards)}, not ${list(s.hands[me])}`);
+    for (let seat = 0; seat < 4; seat++) if (seat !== me && (t.fans.get(seat) ?? []).length !== s.hands[seat].length) out.push(`seat ${seat + 1} holds ${(t.fans.get(seat) ?? []).length}, not ${s.hands[seat].length}`);
+    // A face shows only on a card this page may see
+    const up = new Set([...(me >= 0 ? s.hands[me] : []), ...s.trick.flatMap((p) => p.cards), ...s.tricks.flatMap((tr) => tr.plays.flatMap((p) => p.cards)),
+      ...s.declarations.flatMap((d) => d.cards), ...(s.flipped?.cards ?? []), ...s.penalties.flatMap((p) => p.tried), ...(s.over || me === s.starter ? s.buried : [])]);
+    for (const c of ALL) {
+      const p = t.deck.pose(c);
+      if (!p.visible || p.layer >= 54) continue;
+      if (p.layer !== c % 54) out.push(`card ${c} shows face ${p.layer}`);
+      else if (!up.has(c)) out.push(`card ${c} lies face up`);
+    }
+    return out;
+  }
+
   // --- for Pip and the play scripts ---
 
   advice() {
@@ -1111,14 +1496,15 @@ export class ShengjiGame extends Controller {
     if (!s || s.over || !this.waiting) return null;
     const t = this.table;
     if (s.phase === 'deal') {
-      const opts = declareOptions(s, 0);
+      const opts = this.declareChoices(s);
       if (!opts.length) return null;
-      const m = chooseDeclare(view(s, 0), { ...COACH, bidder: 0.7 }, seededRng(`hint-${s.dealt}`));
+      const hand = this.dealtHand(s);
+      const m = chooseDeclare({ ...view(s, this.me), hand }, { ...COACH, bidder: 0.7 }, seededRng(`hint-${hand.length}`));
       if (!m) return { text: 'You could declare, but your suit is short so far: wait for a few more cards (or a pair).', show: () => {}, hide: () => {} };
       return { text: m.reason, move: m, show: () => t.hand.setGlow(m.cards.filter((c) => t.hand.cards.includes(c))), hide: () => t.hand.setGlow([]) };
     }
-    if (s.turn !== 0) return null;
-    const move = decide(view(s, 0), { level: { ...COACH_LEVEL, search: 300 }, persona: COACH, seed: `hint-${this.moves}` });
+    if (s.turn !== this.me) return null;
+    const move = decide(view(s, this.me), { level: { ...COACH_LEVEL, search: 300 }, persona: COACH, seed: `hint-${this.moves}` });
     if (!move) return null;
     return {
       text: move.reason, move,
@@ -1147,23 +1533,25 @@ export class ShengjiGame extends Controller {
     const s = this.state;
     if (!s) return { phase: this.phase };
     const t = this.table;
-    const playing = (s.phase === 'play' || s.phase === 'bury') && s.turn === 0 && !s.over;
+    const playing = (s.phase === 'play' || s.phase === 'bury') && s.turn === this.me && !s.over;
     const mine = this.waiting && playing && !!this.resolveHuman;
     const ctx = ctxOf(s);
-    const declare = s.phase === 'deal' && this.dealing ? declareOptions(s, 0) : [];
+    const declare = s.phase === 'deal' && this.dealing ? this.declareChoices(s) : [];
+    // In a room a Declare you could press is your turn (the room's deal is open to every seat)
+    const declaring = !!this.page && declare.length > 0 && !!this.resolveHuman;
     return {
-      phase: this.phase === 'result' ? 'result' : s.phase, turn: s.turn, myTurn: mine, hand: s.hands[0].slice(),
+      phase: this.phase === 'result' ? 'result' : s.phase, turn: s.turn, myTurn: mine || declaring, me: this.me, hand: this.me >= 0 ? this.dealtHand(s).slice() : [],
       selected: t.hand.selectedCards(), level: s.level, trump: s.trump, starter: s.starter, points: s.points,
       counts: s.hands.map((x) => x.length), dealt: s.dealt, firstHand: s.firstHand,
       // Face up and settled (not still flying there)
       tableCards: [...s.trick.flatMap((p) => p.cards), ...[...(this.declared ?? new Map()).values()].flat()].filter((c) => !this.moving.has(c)),
       declarations: s.declarations.map((d) => ({ seat: d.seat, cards: d.cards.slice(), kind: d.kind, suit: d.suit })),
-      declare, legal: mine ? legal(s, 0) : [],
+      declare, legal: mine ? legal(s, this.me) : declaring ? declare.map((cards) => ({ type: 'declare', seat: this.me, cards })) : [],
       lead: s.trick.length ? s.trick[0].cards.slice() : null,
       trick: s.trick.map((p) => ({ seat: p.seat, cards: p.cards.slice() })),
       played: s.tricks.map((tr) => ({ winner: tr.winner, points: tr.points, plays: tr.plays.map((p) => ({ seat: p.seat, cards: p.cards.slice() })) })),
-      buried: s.starter === 0 && s.phase !== 'deal' ? s.buried.slice() : null,
-      levels: this.match.levels.slice(), hands: this.match.hands.length, matchOver: this.match.over, options: this.options,
+      buried: s.starter === this.me && s.phase !== 'deal' ? s.buried.slice() : null,
+      levels: this.match.levels.slice(), hands: this.match.hands.length, matchOver: this.match.over, options: this.options, myTeam: this.myTeam(),
       want: (mine || declare.length) && this.want ? this.want(s) : null
     };
   }

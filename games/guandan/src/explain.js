@@ -36,13 +36,14 @@ export function finishWords(finish) {
 
 /**
  * Why? after a hand: who went out in what order, how that moved the levels (and the A rules), and the tribute it means next hand.
- * `entry` is levels.addResult()'s record; `names` per seat ('You' for seat 0).
+ * `entry` is levels.addResult()'s record; `names` per seat ('You' for your seat); `me` your seat (0 offline; in a room any, -1 watching).
  */
-export function explainHand(state, entry, names, options = {}) {
+export function explainHand(state, entry, names, options = {}, me = 0) {
   const lines = [];
   const order = entry.order;
-  const team = (t) => (t === 0 ? 'Your team' : `${names[1]} and ${names[3]}`);
-  const who = (s) => (s === 0 ? 'you' : names[s]);
+  const ours = me >= 0 ? teamOf(me) : -1;
+  const team = (t) => (t === ours ? 'Your team' : `${names[t]} and ${names[t + 2]}`);
+  const who = (s) => (s === me ? 'you' : names[s]);
   lines.push(`Out: ${order.slice(0, entry.finish === 2 ? 2 : 3).map((s, k) => `${ordinal(k + 1)} ${names[s]}`).join(', ')}${entry.finish === 2 ? '; the other two share last place' : `, last ${names[order[3]]}`}.`);
   const jump = options.jump ?? 3;
   lines.push(`${team(entry.team)} went out first, and their partners finished ${ordinal(entry.finish)}: a ${finishText(entry.finish)} finish, worth ${entry.finish === 2 ? jump : entry.finish === 3 ? 2 : 1} level${entry.finish === 4 ? '' : 's'}. (A 1-2 is worth ${jump}, a 1-3 two, a 1-4 one.)`);
@@ -58,12 +59,12 @@ export function explainHand(state, entry, names, options = {}) {
         : `${team(entry.failed)} were playing their A and didn’t finish 1-2 or 1-3: a failed try (${entry.tries} of 3).`);
     }
     const next = levelText(entry.after[entry.team]);
-    lines.push(`The next hand is played at ${entry.team === 0 ? 'your team’s' : 'their'} level, ${next}: the two ${next}♥ are wild.`);
+    lines.push(`The next hand is played at ${entry.team === ours ? 'your team’s' : 'their'} level, ${next}: the two ${next}♥ are wild.`);
     const plan = tributePlan(order);
     if (plan) {
       lines.push(plan.kind === 'double'
         ? `Tribute: after a 1-2 both ${who(plan.payers[0])} and ${who(plan.payers[1])} give their highest card; the higher goes to ${who(plan.receivers[0])}, the other to ${who(plan.receivers[1])}, and each gives a card back. Holding both red jokers between them cancels it.`
-        : `Tribute: ${plan.payers[0] === 0 ? 'you finished last and give your' : `${names[plan.payers[0]]} finished last and gives their`} highest card to ${who(plan.receivers[0])}${partnerOf(plan.payers[0]) === plan.receivers[0] ? ` (in a 1-4 that’s ${plan.payers[0] === 0 ? 'your' : 'their'} own partner)` : ''}, who gives one back. Holding both red jokers cancels it.`);
+        : `Tribute: ${plan.payers[0] === me ? 'you finished last and give your' : `${names[plan.payers[0]]} finished last and gives their`} highest card to ${who(plan.receivers[0])}${partnerOf(plan.payers[0]) === plan.receivers[0] ? ` (in a 1-4 that’s ${plan.payers[0] === me ? 'your' : 'their'} own partner)` : ''}, who gives one back. Holding both red jokers cancels it.`);
     }
   }
   return lines;

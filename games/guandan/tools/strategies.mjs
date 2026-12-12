@@ -12,7 +12,7 @@ const viewOf = (s) => {
   const g = s.game;
   const top = g.top ? { seat: g.top.seat, cards: g.top.cards, combo: interpret(g.top.cards, g.level).find((c) => c.id === g.top.as) ?? interpret(g.top.cards, g.level)[0] } : null;
   return {
-    seat: 0, n: 4, options: g.options, level: g.level, phase: g.phase === 'tribute' ? 'tribute' : 'play', hand: g.hand, counts: g.counts, turn: 0,
+    seat: g.me ?? 0, n: 4, options: g.options, level: g.level, phase: g.phase === 'tribute' ? 'tribute' : 'play', hand: g.hand, counts: g.counts, turn: g.me ?? 0,
     leads: g.leads, passed: g.passed, top, last: [], out: g.out, over: false, played: [], log: [], tribute: g.tribute
   };
 };
@@ -201,3 +201,7 @@ export const lessonTurn = (s) => !!s.game?.choosing;
 
 /** Extra settings for the scripts: HAND_LAYOUT=columns npm run viewports checks the columns layout */
 export const SETTINGS = process.env.HAND_LAYOUT ? { handLayout: process.env.HAND_LAYOUT } : {};
+
+/** The room check (shared/tools/play/mp.mjs): a hand of 108 cards takes about two and a half minutes with robots in; the levels go up by
+ * at most three a hand from 2, so no team reaches A and wins in the hands the check plays */
+export const MP = { minutesPerHand: 2.5, hands: { A: 12, B: 8 } };

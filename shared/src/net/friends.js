@@ -25,7 +25,8 @@ export function openFriends(app) {
     onclick: (e) => { put(value); for (const b of e.currentTarget.parentNode.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); }
   }, label)));
   const row = (label, control, note = null) => h('div', { class: 'setting' }, h('label', {}, label), control, note ? h('p', { class: 'note span' }, note) : null);
-  const rules = (app.def.ruleSettings ?? []).filter((r) => r.key !== 'players').map((r) => row(r.label, choice(r.key, (v) => set({ rules: { [r.key]: v } }), r.options, s.rules[r.key]), r.note));
+  // A rule setting with room: false is for playing alone (Bridge's "you declare every contract your side wins")
+  const rules = (app.def.ruleSettings ?? []).filter((r) => r.key !== 'players' && r.room !== false).map((r) => row(r.label, choice(r.key, (v) => set({ rules: { [r.key]: v } }), r.options, s.rules[r.key]), r.note));
   const players = [];
   for (let n = seats.min; n <= seats.max; n++) players.push([n, String(n)]);
   app.show('friends', h('div', { class: 'box wide' },

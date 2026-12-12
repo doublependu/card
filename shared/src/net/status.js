@@ -15,6 +15,7 @@
 //   dealing      this page is still drawing the shuffle and the deal
 //   behind       this page hasn't had the ruling the log has (its cards are on their way)
 //   verb         what a turn is called: 'play' ("Ada to play"), 'bid', …
+//   openText     what an open phase is called (the game's room.js openText: Shengji's "dealing: show a level card to declare trumps")
 //
 // → { text, key }. `key` is the text without its countdown, so a screen reader hears the line when who or what changes, not every second.
 
@@ -85,7 +86,7 @@ export function statusLine(x) {
   if (h.k === 0) return line(`Hand ${h.no} · ${dl} is dealing`);
   if (x.behind && now > h.lastTs + BEHIND_MS) return line(`Waiting for your cards from ${dl}…`);
   const s = h.turn;
-  if (s < 0) return line(`Hand ${h.no}`);
+  if (s < 0) return line(h.open && x.openText ? `Hand ${h.no} · ${x.openText}` : `Hand ${h.no}`);
   if (h.pending && now > h.pending.ts + PENDING_MS) {
     const why = dealerState === 'here' ? null : trouble(dealerState);
     return line(`Waiting for ${dl} to take ${s === me ? 'your' : `${x.name(s)}’s`} move${why ? `: ${why}` : ''}`);

@@ -5,11 +5,14 @@ import { POLICIES } from './policies.mjs';
 
 export const SETTINGS = {};
 
+/** npm run mp: a deal (the auction and thirteen tricks) takes two or three minutes; ten Chicagos in a row, so the match runs on */
+export const MP = { rules: { deals: 40 }, minutesPerHand: 3, hands: { A: 14, B: 8 } };
+
 /** A view like the rules' view(state, 0), built from what the hook shows */
 export const viewOf = (s) => {
   const g = s.game;
   return {
-    seat: 0, mode: g.mode, phase: g.phase, turn: g.turn, dealer: g.dealer, vul: g.vul, auction: g.auction, announced: g.announced,
+    seat: g.me ?? 0, mode: g.mode, phase: g.phase, turn: g.turn, dealer: g.dealer, vul: g.vul, auction: g.auction, announced: g.announced,
     contract: g.contract, declarer: g.declarer, dummy: g.dummySeat, hand: g.hand, dummyHand: g.dummy,
     trick: g.trick.map((p) => ({ seat: p.seat, cards: [p.card] })),
     tricks: (g.played ?? []).map((t) => ({ winner: t.winner, plays: t.plays.map((p) => ({ seat: p.seat, cards: [p.card] })) })),

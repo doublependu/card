@@ -13,10 +13,14 @@
 //   dealer / dealer { off }      Deal from my page (a seated player or the table screen), or stop
 //   start { no, commits }        the sender deals hand `no`: one commitment per card in play (the match says which seat deals at the table)
 //   move { no, k, seat, m }      a seat's owner on its turn (k: the rulings so far, so a stale move is ignored), or the hand's dealing
-//                                page for a robot, or for a player whose clock ran out or who is away ("Robot playing for Ada")
-//   rule { no, k, seat, ev, shown, turn, over, scores }
+//                                page for a robot, or for a player whose clock ran out or who is away ("Robot playing for Ada"). In an
+//                                open phase (the ruling said open: Shengji's deal, when anyone may declare trumps) any seat's owner may
+//                                move, and the dealing page for a seat nobody owns or for the table itself (seat -1: closing the deal)
+//   rule { no, k, seat, ev, shown, turn, over, scores, result, open }
 //                                the dealing page's ruling on the move before: the public events, every card it shows with its deck
 //                                place and salt (each must open its commitment), the seat to move next, and at the end the scores
+//                                (and the game's own record of the hand, if it keeps one: ROOM.result); open: an open phase follows.
+//                                The deal's ruling's server time is the hand's dealTs (a paced deal runs from it on the room's clock)
 //   refuse { no, k, seat, why }  the dealing page refused a move (a page that was behind)
 //   ready { no, seat }           after hand `no`, the seat's owner pressed Next hand
 //   void { no }                  anyone, once the hand has waited VOID_MS on a dealing page that went quiet (a move to rule on, a robot's
@@ -47,11 +51,12 @@ export function sanitize(x = {}, game = { seats: { min: 2, max: 4 } }) {
 }
 
 /**
- * The match a room plays: the game's own (`game.newMatch(settings)`, `game.addHand(match, scores)`), else rules/match.js's, first to the
+ * The match a room plays: the game's own (`game.newMatch(settings)`, `game.addHand(match, scores, result)`, where result is the hand's
+ * own record from `game.result(state)` if the game gives one), else rules/match.js's, first to the
  * rules' target with the deal going round
  */
 export const matchFor = (s, game) => game?.newMatch?.(s) ?? newMatch({ players: s.players, target: Number(s.rules.target) || null, dealer: s.players - 1 });
-const addTo = (m, scores, game) => (game?.addHand ? game.addHand(m, scores) : addHand(m, { scores }));
+const addTo = (m, scores, game, result) => (game?.addHand ? game.addHand(m, scores, result) : addHand(m, { scores }));
 
 export function createNet(settings = {}, game) {
   const s = sanitize(settings, game);
@@ -68,7 +73,7 @@ export const live = (net) => !!net.hand && !net.hand.over && !net.hand.voided;
 export function waitingOnDealer(net) {
   const h = net.hand;
   if (!live(net)) return false;
-  return h.k === 0 || !!h.pending || (h.turn >= 0 && (net.owners[h.turn] === undefined || !!h.auto?.[h.turn]));
+  return h.k === 0 || !!h.pending || !!h.open || (h.turn >= 0 && (net.owners[h.turn] === undefined || !!h.auto?.[h.turn]));
 }
 
 /** The seats the next hand waits on after the last ended: owners not yet ready (and here, when `present`, a set of player ids, is given) */
@@ -168,6 +173,16 @@ export function netApply(prev, op, entry, { count = 52, game = null } = {}) {
     case 'move': {
       if (!sameHand()) return fail('not this hand');
       if (op.k !== h.k || h.pending) return fail('stale');
+      if (h.open) {
+        // An open phase: any seat's owner; the dealing page for a seat nobody owns, or for the table (-1)
+        const table = op.seat === -1;
+        if (!table && !seatOk(op.seat)) return fail('no such seat');
+        if (table ? !isDealer() : !mine(op.seat) && !(isDealer() && net.owners[op.seat] === undefined)) return fail('not your seat');
+        if (!op.m || typeof op.m !== 'object') return fail('bad move');
+        h.pending = { seat: op.seat, m: { ...op.m, seat: op.seat }, auto: false, ts };
+        h.lastTs = ts;
+        break;
+      }
       if (!seatOk(op.seat) || op.seat !== h.turn) return fail('not their turn');
       const owner = net.owners[op.seat];
       const byDealer = isDealer() && owner !== pid;
@@ -192,6 +207,9 @@ export function netApply(prev, op, entry, { count = 52, game = null } = {}) {
       // The deal's ruling (k 1) keeps the clock's grace for the shuffle and the deal
       h.turnTs = op.k === 1 ? Math.max(ts, h.turnTs) : ts;
       h.lastTs = ts;
+      if (op.k === 1) h.dealTs = ts;
+      if (op.open === true && !op.over) h.open = true;
+      else if (h.open) delete h.open;
       if (op.over) {
         h.over = true;
         h.endTs = ts;
@@ -199,7 +217,9 @@ export function netApply(prev, op, entry, { count = 52, game = null } = {}) {
         const width = prev.match.totals.length;
         const scores = Array.isArray(op.scores) && op.scores.length === width && op.scores.every((x) => Number.isFinite(x)) ? op.scores.slice() : Array(width).fill(0);
         h.scores = scores;
-        net.match = addTo(structuredClone(prev.match), scores, game);
+        // The game's own record of the hand (ROOM.result), plain data, for a match that needs more than the scores (bridge's contract)
+        const result = op.result && typeof op.result === 'object' ? JSON.parse(JSON.stringify(op.result)) : null;
+        net.match = addTo(structuredClone(prev.match), scores, game, result);
       }
       break;
     }
@@ -232,6 +252,7 @@ export function netApply(prev, op, entry, { count = 52, game = null } = {}) {
       if (!net.match.over) return fail('the match isn’t over');
       if (seatOf(net, pid) < 0 && net.screen !== pid) return fail('only players start a match');
       net.match = { ...matchFor(net.settings, game), dealer: prev.match.dealer };
+      net.matches = (prev.matches ?? 1) + 1; // the room's match count, from 1
       net.hand = null;
       break;
     default:

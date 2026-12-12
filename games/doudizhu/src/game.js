@@ -53,6 +53,7 @@ export const game = {
     return items;
   },
   lessons: () => import('./lessons.js'),
+  room: () => import('./room.js'),
   rulesPage: () => ({
     sub: 'Fight the Landlord (Dou Dizhu, 斗地主), Pagat’s rules',
     body: [

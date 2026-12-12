@@ -5,11 +5,17 @@ import { POLICIES } from './policies.mjs';
 
 export const SETTINGS = {};
 
-/** A view like the rules' view(state, 0), built from what the hook shows */
+/**
+ * npm run mp: a room's hand is a paced deal and about a hundred plays (three minutes); "skip no levels" keeps a match from ending
+ * inside the run (a side rises at most one level a hand)
+ */
+export const MP = { rules: { levels: 'every' }, minutesPerHand: 3, hands: { A: 12, B: 8 } };
+
+/** A view like the rules' view(state, seat), built from what the hook shows (your seat: 0 offline, the room's in a room) */
 export const viewOf = (s) => {
   const g = s.game;
   return {
-    seat: 0, options: g.options, level: g.level, trump: g.trump, starter: g.starter, firstHand: g.firstHand, phase: g.phase, dealt: g.dealt,
+    seat: g.me ?? 0, options: g.options, level: g.level, trump: g.trump, starter: g.starter, firstHand: g.firstHand, phase: g.phase, dealt: g.dealt,
     turn: g.turn, leader: g.trick[0]?.seat ?? g.turn, hand: g.hand, counts: g.counts, declarations: g.declarations, flipped: null,
     kitty: null, buried: g.buried, trick: g.trick, points: g.points, penalties: [], over: false,
     tricks: g.played.map((t) => ({ winner: t.winner, points: t.points, defenders: (t.winner & 1) !== (g.starter & 1), plays: t.plays }))

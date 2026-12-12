@@ -179,10 +179,99 @@ test('the match ends at its target: no more hands until a player starts a new ma
   assert.equal(r.op('ada', { t: 'start', no: 2, commits: again.commits }), 'the match is over');
   assert.equal(r.op('zed', { t: 'new' }), 'only players start a match');
   const dealer = r.net.match.dealer;
+  assert.equal(r.net.matches ?? 1, 1);
   assert.equal(r.op('ada', { t: 'new' }), null);
+  assert.equal(r.net.matches, 2, 'the room counts its matches');
   assert.ok(!r.net.match.over);
   assert.deepEqual(r.net.match.totals, [0, 0]);
   assert.equal(r.net.match.dealer, dealer, 'the deal carries on round the table');
   assert.equal(nextNo(r.net), 1);
   assert.ok(canDeal(r.net));
+});
+
+/**
+ * A toy game with an open phase, as Shengji's deal: two seats, each dealt two cards; while the phase is open either may "say" a card it
+ * holds once the room's clock has reached its deal time (start + 1000 ms × its place), and the table closes the phase at start + 5000;
+ * then they play in turn.
+ */
+const TOY = {
+  seats: { min: 2, max: 2 }, cardKeys: new Set(['hands', 'cards', 'card']), historyKeys: new Set(),
+  cards: () => [0, 1, 2, 3],
+  create: (o, rng, { deck }) => ({ n: 2, deck: deck.slice(), hands: [deck.slice(0, 2), deck.slice(2, 4)], phase: 'open', said: [], turn: -1, over: false }),
+  open: (s) => s.phase === 'open',
+  apply(s0, m, rng, ctx = {}) {
+    const s = structuredClone(s0);
+    if (m.type === 'say') {
+      if (s.phase !== 'open' || !s.hands[m.seat].includes(m.card)) return { error: 'no' };
+      if (ctx.ts !== undefined && ctx.ts < ctx.start + 1000 * (s.deck.indexOf(m.card) + 1)) return { error: 'not dealt yet' };
+      s.said.push(m.card);
+      return { state: s, events: [{ type: 'say', seat: m.seat, card: m.card }] };
+    }
+    if (m.type === 'close') {
+      if (s.phase !== 'open' || (ctx.ts !== undefined && ctx.ts < ctx.start + 5000)) return { error: 'still open' };
+      s.phase = 'play';
+      s.turn = 0;
+      return { state: s, events: [{ type: 'close' }] };
+    }
+    if (s.phase !== 'play' || m.seat !== s.turn || !s.hands[m.seat].includes(m.card)) return { error: 'no' };
+    s.hands[m.seat] = s.hands[m.seat].filter((c) => c !== m.card);
+    s.turn = 1 - s.turn;
+    s.over = s.hands.every((x) => !x.length);
+    return { state: s, events: [{ type: 'play', seat: m.seat, cards: [m.card] }] };
+  },
+  legal: (s, seat) => (s.phase === 'open' ? s.hands[seat].map((card) => ({ type: 'say', seat, card })) : s.turn === seat ? s.hands[seat].map((card) => ({ type: 'play', seat, card })) : []),
+  view: (s, seat) => ({ hand: s.hands[seat] }),
+  turn: (s) => (s.over || s.phase === 'open' ? -1 : s.turn),
+  over: (s) => s.over,
+  scores: () => [0, 0],
+  holds: (s, seat) => s.hands[seat],
+  faceUp: (s) => s.said.slice(),
+  hidden: (s, v) => s.hands.flatMap((h, seat) => (seat === v ? [] : h)),
+  see: (e, v, a) => { if (e.type === 'say') a.reveal(v, e.card); if (e.type === 'play') a.reveal(v, e.cards[0]); },
+  mask: (s, v, a) => ({ ...structuredClone(s), deck: a.list(v, s.deck), hands: s.hands.map((h) => a.list(v, h)) }),
+  maskEvent: (e) => structuredClone(e)
+};
+
+test('an open phase: any seat may move, the dealing page moves for the table, the ruling sees the move’s server time', () => {
+  let net = createNet({ players: 2, seconds: 30, robots: true }, TOY);
+  let ts = 1000;
+  const op = (pid, o, dt = 100) => { ts += dt; const r = netApply(net, o, { pid, ts }, { count: 4, game: TOY }); if (!r.error) net = r.net; return r.error; };
+  op('ada', { t: 'seat', seat: 0, name: 'Ada' });
+  op('bo', { t: 'seat', seat: 1, name: 'Bo' });
+  const ref = Referee.deal(TOY, { options: {}, dealer: 0, rng: seededRng('toy'), no: 1 });
+  op('ada', { t: 'start', no: 1, commits: ref.commits });
+  const first = ref.first();
+  assert.equal(first.public.open, true);
+  assert.equal(op('ada', { t: 'rule', no: 1, k: 1, ...first.public }), null);
+  const h = () => net.hand;
+  assert.equal(h().open, true);
+  assert.equal(h().dealTs, ts);
+  const start = h().dealTs;
+  const rule = () => {
+    const res = ref.rule(h().pending.m, { ts: h().pending.ts, start: h().dealTs });
+    if (res.error) { op('ada', { t: 'refuse', no: 1, k: h().k, why: res.error }); return res.error; }
+    assert.equal(op('ada', { t: 'rule', no: 1, k: h().k + 1, ...res.public }), null);
+    return null;
+  };
+  // Bo's second card (the deck's 4th) isn't dealt until start + 4000
+  const bos = ref.full.hands[1];
+  const late = bos.find((c) => ref.full.deck.indexOf(c) === 3);
+  assert.equal(op('bo', { t: 'move', no: 1, k: 1, seat: 1, m: { type: 'say', card: late } }), null, 'out of turn is fine in an open phase');
+  assert.equal(rule(), 'not dealt yet');
+  assert.equal(op('ada', { t: 'move', no: 1, k: 1, seat: 1, m: { type: 'say', card: late } }), 'not your seat');
+  assert.equal(op('bo', { t: 'move', no: 1, k: 1, seat: 1, m: { type: 'say', card: late } }, 4000), null);
+  assert.equal(rule(), null);
+  assert.equal(h().k, 2);
+  assert.equal(h().open, true);
+  // The table's own move: only from the dealing page, and the referee checks its time
+  assert.equal(op('bo', { t: 'move', no: 1, k: 2, seat: -1, m: { type: 'close' } }), 'not your seat');
+  assert.equal(op('ada', { t: 'move', no: 1, k: 2, seat: -1, m: { type: 'close' } }), null);
+  assert.ok(ts < start + 5000);
+  assert.equal(rule(), 'still open');
+  assert.equal(op('ada', { t: 'move', no: 1, k: 2, seat: -1, m: { type: 'close' } }, 1000), null);
+  assert.equal(rule(), null);
+  // Turns again
+  assert.equal(h().open, undefined);
+  assert.equal(h().turn, 0);
+  assert.equal(op('bo', { t: 'move', no: 1, k: h().k, seat: 1, m: { type: 'play', card: bos[0] } }), 'not their turn');
 });

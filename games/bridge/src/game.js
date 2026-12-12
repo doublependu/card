@@ -23,7 +23,7 @@ export const game = {
   ruleSettings: [
     { key: 'scoring', label: 'Scoring', options: [['chicago', 'Chicago'], ['rubber', 'Rubber']], note: 'Chicago: four deals with the vulnerability set for each. Rubber: play until one side wins two games.' },
     { key: 'honours', label: 'Honours', options: [[true, 'Count them'], [false, 'Off']], note: 'Four or five of the top trumps (or all four aces in notrumps) in one hand score a bonus.' },
-    { key: 'declareAll', label: 'You declare every contract your side wins', options: [[false, 'Off'], [true, 'On']], note: 'When North would declare, you take North’s seat for the play, so you’re never dummy. Always on in the lessons.' }
+    { key: 'declareAll', label: 'You declare every contract your side wins', options: [[false, 'Off'], [true, 'On']], note: 'When North would declare, you take North’s seat for the play, so you’re never dummy. Always on in the lessons.', room: false }
   ],
   stats: { deals: 0, declared: 0, made: 0, defended: 0, defeated: 0, mini: 0, points: 0 },
   statsRows: (s) => [
@@ -53,6 +53,7 @@ export const game = {
     return items;
   },
   lessons: () => import('./lessons.js'),
+  room: () => import('./room.js'),
   learnSub: 'MiniBridge first, then the bidding: fourteen lessons with Pip',
   rulesPage: () => ({
     sub: 'Contract bridge and MiniBridge',

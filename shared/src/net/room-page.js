@@ -10,12 +10,17 @@
 //
 // The game gives (its room.js): ROOM, the pure part (mask.js says what's in it), and controller(app, page), its controller in room mode:
 //   seatRoom({ n, me, hand, names, colors })   the seats, the bottom one, the seat whose cards are your hand (-1: none), names, colours
+//   seatNames({ names, colors, hand })          another player sat down or left (optional: without it the plates' names and colours, and
+//                                               the controller's own names and colors arrays, are set here)
 //   lay(state)                                  the table laid out from a masked state at once (joining, catching up)
 //   dealShow(state)                             the shuffle and the deal, from the masked state after the deal
 //   present(events, state)                      one ruling's events, its stand-ins already swapped
-//   ask(state) → move | null                    your turn; cancelAsk() takes it away (a robot played for you, the hand was voided)
+//   ask(state) → move | null                    your turn (or, in an open phase, your chance to move); cancelAsk() takes it away (a
+//                                               robot played for you, the hand was voided, another move came first)
 //   decideFor(seat, view, { persona }) → move   a robot's move from its view, with thinking time (the dealing page only)
 //   resultCard({ state, scores, totals, names, me, matchOver, next }) → Promise   the hand's result card (optional)
+//   roomSheet({ match, names }) → { title, sub, body }      the score sheet (optional: a game whose match isn't points, Guandan's levels)
+//   matchCard({ match, names, me }) → { won, title, sub, rows }   the match's result (optional: a team game's winner is a team)
 //   plates({ tags })                            each seat's tag ("deals", "robot playing")
 //   drawnProblems() → [text]                    for the checks: what the table draws against the masked state
 //   visible(), advice(), avoidRects(), onTableTap(x, y), leave()
@@ -97,7 +102,7 @@ export class RoomPage {
     this.moved = null;
     this._fast = false;
     this.test = typeof location !== 'undefined' && new URLSearchParams(location.search).has('test')
-      ? { received: [], mine: [], dealt: [], secret: [], drawnChecks: 0, bad: [] } : null;
+      ? { received: [], mine: [], dealt: [], secret: [], hiddenAt: [], drawnChecks: 0, bad: [], everShown: null } : null;
   }
 
   get pid() { return this.room.self.pid; }
@@ -107,9 +112,9 @@ export class RoomPage {
     if (this.ctl) this.ctl.fast = this._fast || this.catching;
   }
 
-  /** The game's options for the room's settings */
+  /** The game's options for the room's settings, and for the match so far (the level a hand is played at, the vulnerability) */
   options() {
-    return this.mod.options?.(this.net.settings) ?? { ...this.net.settings.rules, players: this.net.settings.players };
+    return this.mod.options?.(this.net.settings, this.net.match) ?? { ...this.net.settings.rules, players: this.net.settings.players };
   }
 
   /** Until the room is left */
@@ -175,6 +180,7 @@ export class RoomPage {
     if (op.t === 'rule' && op.over && this.room.isHost) setTimeout(() => { try { this.room.log.snapshot(this.net); } catch { /* next time */ } }, 1500);
     if (op.t === 'new') { this.resultFor = 0; this.closeResult(); }
     if (seatOf(this.net, this.pid) !== this.mySeat || this.viewerOf(this.pid) !== this.viewer) this.relayout();
+    else this.rename();
     this.pump();
     this.dealerJobs();
     this.changed();
@@ -193,6 +199,20 @@ export class RoomPage {
     return Array.from({ length: this.net.settings.players }, (_, s) => (this.net.owners[s] ? colorFor(this.net.owners[s]) : robotFor(s).look.body));
   }
 
+  /** Another player sat down or left (or a robot took a seat): the names and colours on the plates and pillows follow */
+  rename() {
+    const names = this.names(), colors = this.colors();
+    const key = JSON.stringify([names, colors]);
+    if (key === this.namesKey) return;
+    this.namesKey = key;
+    if (this.ctl.seatNames) { this.ctl.seatNames({ names, colors, hand: this.viewer }); return; }
+    const t = this.table;
+    if (Array.isArray(this.ctl.names)) this.ctl.names = names;
+    if (Array.isArray(this.ctl.colors)) this.ctl.colors = colors;
+    names.forEach((name, s) => t.plates.set(s, { name: s === this.viewer ? `${name} (you)` : name, color: colors[s] }));
+    t.pillows?.colour?.(Object.fromEntries(colors.map((c, s) => [t.seating.place(s), c])));
+  }
+
   /** Everything drawn again: on opening, and whenever this page's seat changes */
   relayout() {
     const net = this.net;
@@ -203,6 +223,7 @@ export class RoomPage {
     this.epoch++;
     this.cancelAsk();
     this.ctl.seatRoom({ n: net.settings.players, me: viewer >= 0 ? viewer : 0, hand: viewer, names: this.names(), colors: this.colors() });
+    this.namesKey = JSON.stringify([this.names(), this.colors()]);
     // A new seat sees other cards: this page waits for its whole state from the dealing page
     if (moved && this.view && this.view.v !== viewer) this.view = null;
     if (this.view) this.ctl.lay(this.view.state);
@@ -443,7 +464,7 @@ export class RoomPage {
       const once = `ruled${h.no}:${h.k}:${h.pending.ts}`;
       if (this.sent.has(once)) return;
       this.sent.add(once);
-      const res = ref.rule(h.pending.m);
+      const res = ref.rule(h.pending.m, { ts: h.pending.ts, start: h.dealTs });
       if (res.error) { this.room.log.submit({ t: 'refuse', no: h.no, k: h.k, why: res.error }); return; }
       this.publish(res);
       return;
@@ -461,6 +482,21 @@ export class RoomPage {
     if (this.test) {
       const full = this.ref.full;
       this.test.dealt.push({ c: this.ref.commits[0], no: h.no, k: this.ref.k, hands: Array.from({ length: this.net.settings.players }, (_, s) => this.game.holds(full, s).slice().sort((a, b) => a - b)) });
+      // Mid-hand: the salts of cards no ruling of this hand has shown yet (at the deal, and every fifth ruling). No page may have one
+      // by the time it has this ruling. Only from a page that dealt the hand from its start, so it knows every card shown so far.
+      if (this.ref.k === 1) this.test.everShown = { c: this.ref.commits[0], k: 0, pos: new Set() };
+      const seen = this.test.everShown;
+      // Every ruling of the deal, in order, from this page (else it may not know a card shown by another page's ruling)
+      if (seen && (seen.c !== this.ref.commits[0] || seen.k !== this.ref.k - 1)) this.test.everShown = null;
+      else if (seen) {
+        seen.k = this.ref.k;
+        for (const x of r.public.shown ?? []) seen.pos.add(x[0]);
+        if (!r.public.over && (this.ref.k === 1 || this.ref.k % 5 === 0)) {
+          const salts = this.ref.deck.map((c, pos) => (seen.pos.has(pos) ? null : this.ref.salts[pos])).filter(Boolean).slice(0, 8);
+          if (salts.length) this.test.hiddenAt.push({ no: h.no, k: this.ref.k, salts });
+          if (this.test.hiddenAt.length > 400) this.test.hiddenAt.splice(0, 100);
+        }
+      }
       if (r.public.over) {
         // The salts of cards never shown: no page may ever receive one
         const opened = new Set(Object.values(this.ref.publics).flatMap((p) => p.shown.map((x) => x[0])));
@@ -490,9 +526,23 @@ export class RoomPage {
     }).catch((error) => console.warn('send', error));
   }
 
+  /** An open phase: the table's own move (closing Shengji's deal) or a robot's, when the game (ROOM.openMove) says one is due */
+  openJobs(now) {
+    const h = this.net.hand;
+    if (!this.game.openMove) return;
+    const robots = Array.from({ length: this.net.settings.players }, (_, s) => s).filter((s) => this.net.owners[s] === undefined);
+    let m = null;
+    try { m = this.game.openMove(this.ref.full, { now, start: h.dealTs, robots, persona: robotFor }); } catch (error) { console.warn('open', error); }
+    if (!m) return;
+    const seat = Number.isInteger(m.seat) && m.seat >= 0 ? m.seat : -1;
+    // Once per two seconds: a move the referee refused (a clock a little ahead) goes again
+    this.submit({ t: 'move', no: h.no, k: h.k, seat, m }, `open${h.no}:${h.k}:${seat}:${JSON.stringify(m)}:${Math.floor(now / 2000)}`);
+  }
+
   /** The seat to move, when this page plays it: a robot's, or a player's whose clock ran out, who is away, or whom a robot plays for */
   robotJobs(now) {
     const net = this.net, h = net.hand, s = h.turn;
+    if (h.open) { this.openJobs(now); return; }
     if (s < 0) return;
     const owner = net.owners[s];
     if (owner !== undefined) {
@@ -518,7 +568,9 @@ export class RoomPage {
     const now = this.net.hand;
     if (this.stopped || !now || now.no !== no || now.k !== k || now.pending || now.turn !== seat || this.ref?.no !== no) return;
     const legal = this.game.legal(this.ref.full, seat);
-    const m = matchMove(legal, move) ?? legal[0];
+    // A game whose legal() is a spread, not every move (Shengji's throws and burials), says itself whether the robot's move is good
+    const fine = move && this.game.valid ? this.game.valid(this.ref.full, { ...move, seat }) : false;
+    const m = (fine ? { ...move, seat } : null) ?? matchMove(legal, move) ?? legal[0];
     if (m) this.room.log.submit({ t: 'move', no, k, seat, m });
   }
 
@@ -569,13 +621,14 @@ export class RoomPage {
 
   showMatchResult() {
     const m = this.net.match, names = this.names();
-    const won = m.winner === this.mySeat;
+    const own = this.ctl?.matchCard?.({ match: m, names, me: this.mySeat });
+    const won = own ? own.won : m.winner === this.mySeat;
     this.app.sound.play(won ? 'win' : 'lose');
     const canNew = this.mySeat >= 0 || this.net.screen === this.pid;
     showResult(this.app, {
-      title: won ? 'You won the match!' : `${names[m.winner] ?? 'Someone'} won the match`,
-      sub: `After ${m.hands.length} hands.`,
-      rows: m.totals.map((x, i) => [names[i] ?? `Seat ${i + 1}`, String(x), i === m.winner ? 'plus' : '']),
+      title: own?.title ?? (won ? 'You won the match!' : `${names[m.winner] ?? 'Someone'} won the match`),
+      sub: own?.sub ?? `After ${m.hands.length} hands.`,
+      rows: own?.rows ?? m.totals.map((x, i) => [names[i] ?? `Seat ${i + 1}`, String(x), i === m.winner ? 'plus' : '']),
       next: canNew ? 'New match' : 'Close'
     }).then((what) => { if (what === 'next' && canNew && this.net.match.over) this.submit({ t: 'new' }, `new${m.hands.length}:${this.net.seq}`); });
   }
@@ -611,9 +664,10 @@ export class RoomPage {
     if (behind) this.askWhole();
     this.status();
     // Your turn, once your page has drawn the ruling before it
-    const mine = isLive && this.mySeat >= 0 && this.viewer === this.mySeat && h.turn === this.mySeat && !h.pending && !behind && !this.queued && !this.catching;
+    // (In an open phase every seat may move: each seated page is asked)
+    const mine = isLive && this.mySeat >= 0 && this.viewer === this.mySeat && (h.turn === this.mySeat || !!h.open) && !h.pending && !behind && !this.queued && !this.catching;
     if (mine) this.myTurn();
-    else if (this.asking && !(isLive && h.turn === this.mySeat && h.no === this.asking.no && h.k === this.asking.k && !h.pending)) this.cancelAsk();
+    else if (this.asking && !(isLive && (h.turn === this.mySeat || !!h.open) && h.no === this.asking.no && h.k === this.asking.k && !h.pending)) this.cancelAsk();
     // The hand's result, once this page has drawn its end
     if (h?.over && !this.queued && !this.catching && v?.c === h.commits[0] && this.game.over(v.state) && this.resultFor !== h.no) {
       this.resultFor = h.no;
@@ -638,7 +692,7 @@ export class RoomPage {
       net: this.net, me: this.mySeat, screen: this.net.screen === this.pid, name: (s) => this.names()[s] ?? `Seat ${s + 1}`,
       presence: (p) => this.presence(p), dealer: pid ? { pid, label: this.pageLabel(pid) } : null, now: this.room.now(),
       connected: this.room.status !== 'reconnecting', catching: this.catching, dealing: this.dealingDrawn,
-      behind: live(this.net) && h.k >= 1 && (!v || v.c !== h.commits[0] || v.k < h.k), verb: this.mod.verb
+      behind: live(this.net) && h.k >= 1 && (!v || v.c !== h.commits[0] || v.k < h.k), verb: this.mod.verb, openText: this.mod.openText
     });
     this.statusText = line.text;
     this.app.actions.setStatus(line.text, { screen: this.net.screen === this.pid });
@@ -758,6 +812,8 @@ export class RoomPage {
 
   sheet() {
     const m = this.net.match, names = this.names();
+    const own = this.ctl?.roomSheet?.({ match: m, names });
+    if (own) return own;
     return {
       title: 'Score sheet', sub: m.target ? `First to ${m.target} wins` : '',
       body: sheetBox({ columns: names, rows: m.hands.map((x, i) => [`Hand ${i + 1}`, ...x.scores.map((s) => (s ? `+${s}` : '·'))]), totals: m.totals })
@@ -772,9 +828,9 @@ export class RoomPage {
       dealing: !!h && h.dealerPid === this.pid && live(net), queued: this.queued, catching: this.catching, status: this.statusText ?? null,
       connection: this.room.status, nextAt: nextHandAt(net, this.herePids()) - this.room.now(), startedAt: this.startedAt ?? null,
       names: this.names(), owners: Object.keys(net.owners).map(Number), seq: net.seq, catchUps: this.catchUps,
-      hand: h ? { no: h.no, k: h.k, turn: h.turn, over: h.over, voided: h.voided, pending: !!h.pending, auto: { ...h.auto }, ready: h.ready.slice() } : null,
+      hand: h ? { no: h.no, k: h.k, turn: h.turn, over: h.over, voided: h.voided, pending: !!h.pending, open: !!h.open, auto: { ...h.auto }, ready: h.ready.slice() } : null,
       view: v ? { no: v.no, c: v.c, k: v.k, v: v.v, hash: hashOf(v.state), turn: this.game.turn(v.state), mine: this.viewer >= 0 ? this.game.holds(v.state, this.viewer).slice() : null } : null,
-      asking: !!this.asking, totals: net.match.totals.slice(), matchOver: net.match.over, hands: net.match.hands.length,
+      asking: !!this.asking, totals: net.match.totals.slice(), matchOver: net.match.over, hands: net.match.hands.length, matches: net.matches ?? 1,
       waitingFor: waitingFor(net, this.herePids()),
       game: this.ctl?.visible?.() ?? null
     };
@@ -784,7 +840,7 @@ export class RoomPage {
   takeTest() {
     if (!this.test) return null;
     const t = this.test;
-    const out = { received: t.received.splice(0), mine: t.mine.splice(0), dealt: t.dealt.splice(0), secret: t.secret.splice(0), bad: t.bad.splice(0), drawnChecks: t.drawnChecks };
+    const out = { received: t.received.splice(0), mine: t.mine.splice(0), dealt: t.dealt.splice(0), secret: t.secret.splice(0), hiddenAt: t.hiddenAt.splice(0), bad: t.bad.splice(0), drawnChecks: t.drawnChecks };
     return out;
   }
 }

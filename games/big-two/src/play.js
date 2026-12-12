@@ -1,11 +1,12 @@
 // Big Two at the table: the match, each hand's deal, the turns (robots in their worker, you through your hand and the action bar), and
 // what the table shows: each player's last play in front of them, the play to beat raised and lit, the round's plays swept to the
 // middle when everyone passes, and a player down to one card glowing amber. Lessons run the same controller with a stacked deck and
-// scripted robots.
+// scripted robots. In a room (shared/src/net/room-page.js) the same drawing runs from this page's masked state, and `me` is your seat
+// there (0 offline).
 
 import { Controller, Stopped } from '@card/shared/game/controller.js';
 import { createRobotHost } from '@card/shared/bots/host.js';
-import { seatRobots, COACH } from '@card/shared/bots/robots.js';
+import { seatRobots, COACH, DIFFICULTIES } from '@card/shared/bots/robots.js';
 import { cryptoRng, seededRng } from '@card/shared/rules/deck.js';
 import { newMatch, addHand } from '@card/shared/rules/match.js';
 import { cardText, cardsText } from '@card/shared/cards/ids.js';
@@ -15,7 +16,7 @@ import { announce, toast } from '@card/shared/ui/dom.js';
 import { FELT_Y, CARD_W, CARD_H, pileY } from '@card/shared/table/layout.js';
 import { faceUp, faceDown } from '@card/shared/cards/deck-view.js';
 import { Vector3 } from 'three';
-import { create, apply, view, legal, classify, describe, playFor, whyNot, sizeWords, THREE_D, ALL, sortCards, value, KIND_NAMES } from './rules/bigtwo.js';
+import { create, apply, view, legal, legalFromView, classify, describe, playFor, whyNot, sizeWords, THREE_D, ALL, sortCards, value, KIND_NAMES } from './rules/bigtwo.js';
 import { decide, scoreMoves, COACH_LEVEL } from './bots/decide.js';
 import { explainHand, penaltyText } from './explain.js';
 
@@ -54,7 +55,11 @@ export class BigTwoGame extends Controller {
     this.options = { players: this.players, passFinal: !!rules.passFinal, target: Number(rules.target ?? 30) };
     this.rng = this.seed ? seededRng(`big-two-${this.seed}`) : cryptoRng();
     this.robots = seatRobots(this.players, this.seed ? seededRng(`seats-${this.seed}`) : null);
+    // Your seat, and each seat's name and colour (offline: you at 0, the robots round the table)
+    this.me = 0;
     this.names = this.robots.map((r, s) => (s === 0 ? 'You' : r.name));
+    this.colors = this.robots.map((r) => r.look.body);
+    this.cancelled = false;
     this.match = options.match ?? newMatch({ players: this.players, target: this.options.target, dealer: this.players - 1, lowWins: true });
     this.host = createRobotHost({ decide, seeded: !!this.seed, worker: () => new Worker(new URL('./bots/worker.js', import.meta.url), { type: 'module' }) });
     this.state = null;
@@ -146,7 +151,7 @@ export class BigTwoGame extends Controller {
       await this.gate();
       const seat = s.turn;
       t.plates.setActing(seat);
-      const move = seat === 0 ? await this.humanMove(s) : await this.robotMove(seat, s);
+      const move = seat === this.me ? await this.humanMove(s) : await this.robotMove(seat, s);
       this.check();
       let res = apply(s, move);
       if (res.error) {
@@ -185,9 +190,10 @@ export class BigTwoGame extends Controller {
       const { card, to } = state.spare;
       t.setFace(card, card);
       await t.move([card], [{ ...t.stackPose(0, { spot: MIDDLE, up: true }), pos: new Vector3(MIDDLE.x, pileY(2), MIDDLE.z) }], { duration: 0.3, lift: 0.03 });
-      toast(`The spare card, ${cardText(card)}, goes to ${to === 0 ? 'you' : this.robots[to].name}: ${card === THREE_D ? 'the 3♣’s holder' : 'the 3♦’s holder'}.`, 2.4);
+      const mine = to === t.handSeat;
+      toast(`The spare card, ${cardText(card)}, goes to ${mine ? 'you' : this.names[to]}: ${card === THREE_D ? 'the 3♣’s holder' : 'the 3♦’s holder'}.`, 2.4);
       await this.wait(0.9);
-      if (to !== 0) t.setFace(card, null);
+      if (!mine) t.setFace(card, null);
       await t.give(to, [card]);
     }
     for (const c of ALL) if (!inHands.has(c) && !state.played.includes(c)) t.deck.set(c, { visible: false });
@@ -240,13 +246,15 @@ export class BigTwoGame extends Controller {
     const hand = t.hand;
     if (this.beforeHuman) await this.beforeHuman(state);
     this.check();
+    const me = this.me;
     for (;;) {
-      const moves = legal(state, 0);
+      if (this.cancelled) throw new Stopped();
+      const moves = legal(state, me);
       const plays = moves.filter((m) => m.type === 'play');
       const canPass = moves.some((m) => m.type === 'pass');
       const top = state.top;
       const opening = state.leads === 0 && !top && hand.cards.includes(THREE_D);
-      const by = top ? (top.seat === 0 ? 'your' : `${this.robots[top.seat].name}’s`) : '';
+      const by = top ? (top.seat === me ? 'your' : `${this.names[top.seat]}’s`) : '';
       const base = opening ? 'You hold the 3♦: lead it, alone or in a combination.'
         : !top ? 'Your lead: a single, a pair, a triple or a five-card hand.'
           : plays.length ? `Beat ${by} ${describeLower(top.combo)}, or pass.` : `Nothing you hold beats ${by} ${describeLower(top.combo)}: pass.`;
@@ -255,7 +263,7 @@ export class BigTwoGame extends Controller {
       hand.tapToPlay = false;
       hand.onTap = null;
       hand.setEnabled(true);
-      this.app.coach?.showHint(true);
+      if (this.hints !== false) this.app.coach?.showHint(true);
       const move = await new Promise((resolve) => {
         this.resolveHuman = resolve;
         hand.onSelect = (cards) => this.updatePlay(cards);
@@ -273,7 +281,7 @@ export class BigTwoGame extends Controller {
           { id: 'pass', label: 'Pass', kind: 'pass', key: 'p', disabled: !canPass, sub: canPass ? '' : 'you lead' },
           { id: 'play', label: 'Play', kind: 'primary', key: 'Enter', disabled: true, sub: 'pick cards' }
         ], { info: base }).then((id) => {
-          if (id === 'pass') resolve({ type: 'pass', seat: 0 });
+          if (id === 'pass') resolve({ type: 'pass', seat: me });
           else if (id === 'play') resolve(playFor(moves, hand.selectedCards()));
         });
         if (opening) hand.select([THREE_D]); else if (hand.selected.size) hand.clearSelection(); else this.updatePlay([]);
@@ -319,14 +327,14 @@ export class BigTwoGame extends Controller {
     const top = u.state.top?.combo;
     const short = !combo ? 'not a play' : top && combo.size !== top.size ? `needs ${sizeWords(top.size)}` : top ? 'too low' : 'needs the 3♦';
     a.update('play', { disabled: true, sub: short });
-    a.setInfo(whyNot(u.state, 0, cards) ?? u.base);
+    a.setInfo(whyNot(u.state, this.me, cards) ?? u.base);
   }
 
   /** Hint: the plays that beat the table, weakest first (when leading: the plays the coach likes best, in order), one per press */
   hintOrder(state, moves) {
     const plays = moves.filter((m) => m.type === 'play');
     if (state.top || plays.length <= 1) return plays;
-    const scored = scoreMoves(view(state, 0), plays, { persona: COACH, names: this.names });
+    const scored = scoreMoves(view(state, this.me), plays, { persona: COACH, names: this.names });
     return scored.sort((a, b) => b.score - a.score).map((x) => x.move);
   }
 
@@ -366,10 +374,13 @@ export class BigTwoGame extends Controller {
 
   async present(events, state) {
     const t = this.table;
+    this.state = state;
+    const me = t.handSeat;
+    const who = (seat) => (seat === me ? 'You' : this.names[seat]);
     for (const e of events) {
       this.check();
       if (e.type === 'play') {
-        const name = this.robots[e.seat].name;
+        const name = who(e.seat);
         const before = this.onTable.get(e.seat) ?? [];
         if (before.length) { this.onTable.delete(e.seat); await this.sweep(before, 0.22); }
         // The play it beat steps down
@@ -387,13 +398,13 @@ export class BigTwoGame extends Controller {
         if (shape !== this.isPortrait()) t.move(e.cards, (k, n) => t.playPose(e.seat, k, n, { raise: RAISE, gap: GAP }), { duration: 0.2, lift: 0 });
         t.glow(e.cards, 0.32);
         const count = state.hands[e.seat].length;
-        t.plates.set(e.seat, { note: shortLabel(e.cards), count: e.seat === 0 ? null : count });
+        t.plates.set(e.seat, { note: shortLabel(e.cards), count: e.seat === me ? null : count });
         this.markLastCard(state);
-        announce(`${name} ${e.seat === 0 ? 'play' : 'plays'} ${describe(e.combo)}${e.seat !== 0 && count === 1 ? `. ${name} has one card left` : ''}`);
-        if (e.seat !== 0 && count === 1 && !state.over) this.app.sound.play('select');
+        announce(`${name} ${e.seat === me ? 'play' : 'plays'} ${describe(e.combo)}${e.seat !== me && count === 1 ? `. ${name} has one card left` : ''}`);
+        if (e.seat !== me && count === 1 && !state.over) this.app.sound.play('select');
       } else if (e.type === 'pass') {
         t.plates.set(e.seat, { note: 'Pass' });
-        announce(`${this.robots[e.seat].name} ${e.seat === 0 ? 'pass' : 'passes'}`);
+        announce(`${who(e.seat)} ${e.seat === me ? 'pass' : 'passes'}`);
       } else if (e.type === 'round') {
         // Everyone else passed: the round's plays are swept aside, and its winner leads
         await this.wait(0.45);
@@ -404,14 +415,15 @@ export class BigTwoGame extends Controller {
         await this.sweep(cards);
         t.plates.clearNotes();
         t.plates.set(e.leader, { note: 'Leads' });
-        announce(`${this.robots[e.winner].name} ${e.winner === 0 ? 'win' : 'wins'} the round and ${e.winner === 0 ? 'lead' : 'leads'}`);
+        announce(`${who(e.winner)} ${e.winner === me ? 'win' : 'wins'} the round and ${e.winner === me ? 'lead' : 'leads'}`);
       } else if (e.type === 'out') {
         t.plates.set(e.seat, { winner: true, note: 'Out!' });
       } else if (e.type === 'over') {
-        this.app.sound.play(e.winner === 0 ? 'win' : 'lose');
+        this.app.sound.play(e.winner === me ? 'win' : me < 0 ? 'play' : 'lose');
         t.glow([]);
         // Everyone's cards turn up where they sit
-        for (let s = 1; s < state.n; s++) {
+        for (let s = 0; s < state.n; s++) {
+          if (s === me) continue;
           const cards = sortCards(state.hands[s]);
           if (!cards.length) continue;
           t.fans.set(s, cards);
@@ -427,7 +439,8 @@ export class BigTwoGame extends Controller {
 
   /** A robot down to one card: its plate glows amber (warnAt) and so does its last card */
   markLastCard(state) {
-    for (let s = 1; s < state.n; s++) {
+    for (let s = 0; s < state.n; s++) {
+      if (s === this.table.handSeat) continue;
       const h = state.hands[s];
       if (h.length === 1 && !state.over) this.table.deck.set(h[0], { glow: 0.7 });
     }
@@ -436,7 +449,7 @@ export class BigTwoGame extends Controller {
   updatePlates() {
     const s = this.state;
     if (!s) return;
-    for (let seat = 0; seat < s.n; seat++) this.table.plates.set(seat, { count: seat === 0 ? null : s.hands[seat].length });
+    for (let seat = 0; seat < s.n; seat++) this.table.plates.set(seat, { count: seat === this.table.handSeat ? null : s.hands[seat].length });
   }
 
   // --- results ---
@@ -485,12 +498,183 @@ export class BigTwoGame extends Controller {
     };
   }
 
+  // --- in a room: shared/src/net/room-page.js draws this page's masked state through these ---
+
+  /** The seats: `me` drawn at the bottom, `hand` the seat whose cards are your hand (-1 watching), each seat's name and colour */
+  seatRoom({ n, me, hand, names, colors }) {
+    const t = this.table;
+    this.players = n;
+    this.me = hand;
+    this.names = names;
+    this.colors = colors;
+    t.setSeats(n, { me, hand, direction: 'ccw' });
+    t.pillows.colour?.(Object.fromEntries(colors.map((c, s) => [t.seating.place(s), c])));
+    names.forEach((name, s) => t.plates.set(s, { name: s === hand ? `${name} (you)` : name, color: colors[s], count: null, note: '', tag: '', warnAt: 1, out: false, winner: false, acting: false }));
+  }
+
+  /** The table laid out from a masked state at once: on joining, sitting down, and catching up */
+  lay(state) {
+    const t = this.table;
+    this.state = state;
+    this.phase = state.over ? 'result' : 'play';
+    const me = t.handSeat;
+    t.hand.reserve(Math.max(...state.hands.map((x) => x.length), 13));
+    t.fans.clear();
+    t.glow([]);
+    for (let s = 0; s < state.n; s++) {
+      if (s === me) continue;
+      const cards = state.over ? sortCards(state.hands[s]) : state.hands[s];
+      t.fans.set(s, cards.slice());
+      cards.forEach((c, k) => {
+        t.deck.set(c, { ...t.fanPose(s, k, cards.length), ...(state.over ? { quat: faceUp(0) } : {}), visible: true, glow: 0, dim: 0 });
+        t.setFace(c, state.over ? c : null);
+      });
+    }
+    // The round's plays in front of their seats (the play to beat raised), and the rounds before swept face down into the middle
+    this.onTable.clear();
+    this.topCards = [];
+    this.pile = 0;
+    if (state.top) {
+      state.last.forEach((x, seat) => { if (Array.isArray(x)) this.onTable.set(seat, sortCards(x)); });
+      this.topCards = this.onTable.get(state.top.seat) ?? state.top.cards.slice();
+    }
+    const showing = new Set([...this.onTable.values()].flat());
+    for (const c of state.played) if (!showing.has(c)) this.toPile(c, true);
+    for (const [seat, cards] of this.onTable) {
+      const raise = cards === this.topCards ? RAISE : 0;
+      cards.forEach((c, k) => {
+        t.deck.set(c, { ...t.playPose(seat, k, cards.length, { raise, gap: GAP }), visible: true, glow: 0, dim: 0 });
+        t.setFace(c, c);
+      });
+    }
+    if (this.topCards.length && !state.over) t.glow(this.topCards, 0.32);
+    if (me >= 0) {
+      for (const c of state.hands[me]) t.setFace(c, c);
+      t.hand.set(state.hands[me]);
+    } else t.hand.set([]);
+    t.plates.clearNotes();
+    state.last.forEach((x, seat) => { if (state.top && x) t.plates.set(seat, { note: x === 'pass' ? 'Pass' : shortLabel(x) }); });
+    for (let s = 0; s < state.n; s++) t.plates.set(s, { out: false, winner: state.out[0] === s });
+    if (state.out.length) t.plates.set(state.out[0], { note: 'Out!' });
+    this.updatePlates();
+    this.markLastCard(state);
+    t.plates.setActing(state.over ? -1 : state.turn);
+    t.changed();
+  }
+
+  /** The shuffle and the deal, drawn from the masked state after the deal */
+  async dealShow(state) {
+    const t = this.table;
+    this.state = state;
+    this.phase = 'deal';
+    this.onTable.clear();
+    this.topCards = [];
+    this.pile = 0;
+    t.glow([]);
+    t.hand.reserve(Math.max(...state.hands.map((x) => x.length)));
+    t.plates.clearNotes();
+    for (let s = 0; s < state.n; s++) t.plates.set(s, { out: false, winner: false });
+    await t.shuffle(ALL, this.rng);
+    this.check();
+    await this.dealAnimation(state);
+    this.phase = 'play';
+    this.updatePlates();
+    t.plates.setActing(state.turn);
+  }
+
+  /** Your turn in a room: your move, or null if it's taken away (cancelAsk) */
+  async ask(state) {
+    this.state = state;
+    this.cancelled = false;
+    try {
+      return await this.humanMove(state);
+    } catch (error) {
+      if (error instanceof Stopped) return null;
+      throw error;
+    }
+  }
+
+  cancelAsk() {
+    this.cancelled = true;
+    this.resolveHuman?.(null);
+    this.app.actions.cancel();
+  }
+
+  /** A robot's move on the dealing page: a Normal robot, from the seat's view */
+  async decideFor(seat, v, { persona }) {
+    const moves = legalFromView(v);
+    const [move] = await Promise.all([
+      this.host.decide(v, { level: DIFFICULTIES.normal, persona, seed: null, names: this.names }),
+      this.think(seat, moves.length > 6 ? 0.7 : moves.length > 2 ? 0.4 : 0.15)
+    ]);
+    return move && { type: move.type, seat, ...(move.type === 'play' ? { cards: move.cards } : {}) };
+  }
+
+  /** Each seat's tag (deals, away, robot playing) and who is to play */
+  plates({ tags, acting }) {
+    tags.forEach((tag, s) => this.table.plates.set(s, { tag }));
+    this.table.plates.setActing(acting);
+  }
+
+  /** The hand's result card in a room */
+  resultCard({ state: s, scores, totals, names, me, next }) {
+    const who = (seat) => (seat === me ? 'You' : names[seat]);
+    const w = s.winner;
+    const rows = s.hands.map((hh, seat) => [`${who(seat)}${seat === w ? ' (out)' : ''}`, seat === w ? 'out' : penaltyText(hh.length), seat === w ? 'plus' : (scores[seat] ?? 0) >= 10 ? 'minus' : '']);
+    rows.push(['Match', totals.map((x, i) => `${who(i)} ${x}`).join(' · ')]);
+    const mine = me >= 0 ? s.hands[me].length : 0;
+    return showResult(this.app, {
+      title: w === me ? 'You went out!' : `${names[w]} went out`,
+      sub: w === me ? 'No penalty for you: the others pay for the cards they still hold.'
+        : me >= 0 ? `You had ${mine} card${mine === 1 ? '' : 's'} left: ${scores[me] ?? 0} penalty point${scores[me] === 1 ? '' : 's'}.` : `${names[w]} pays no penalty.`,
+      rows, why: loadSettings().hints && this.hints !== false ? explainHand(s, names.map((n, i) => who(i))) : null, next
+    });
+  }
+
+  /** The score sheet in a room: penalty points */
+  roomSheet({ match: m, names }) {
+    return {
+      title: 'Score sheet', sub: `Penalty points: the lowest total wins when someone reaches ${m.target}`,
+      body: sheetBox({ columns: names, rows: m.hands.map((hh, i) => [`Hand ${i + 1}`, ...hh.scores.map((x) => (x ? String(x) : '·'))]), totals: m.totals })
+    };
+  }
+
+  /** The match's result in a room: the lowest total wins */
+  matchCard({ match: m, names, me }) {
+    return {
+      won: m.winner === me, title: m.winner === me ? 'You won the match!' : `${names[m.winner]} won the match`,
+      sub: `Lowest penalty total when someone reached ${m.target}, after ${m.hands.length} hands.`,
+      rows: m.totals.map((x, i) => [names[i], String(x), i === m.winner ? 'plus' : ''])
+    };
+  }
+
+  /** For the room checks: what the table draws against the state, as a list of differences */
+  drawnProblems() {
+    const s = this.state, t = this.table, out = [];
+    if (!s) return out;
+    const me = t.handSeat;
+    const list = (a) => a.slice().sort((x, y) => x - y).join(',');
+    if (me >= 0 && list(t.hand.cards) !== list(s.hands[me])) out.push(`your hand ${list(t.hand.cards)}, not ${list(s.hands[me])}`);
+    for (let seat = 0; seat < s.n; seat++) if (seat !== me && list(t.fans.get(seat) ?? []) !== list(s.hands[seat])) out.push(`seat ${seat + 1} holds ${(t.fans.get(seat) ?? []).length}, not ${s.hands[seat].length}`);
+    const up = new Set([...(me >= 0 ? s.hands[me] : []), ...(s.over ? s.hands.flat() : [])]);
+    for (const cards of this.onTable.values()) for (const c of cards) up.add(c);
+    if (s.spare) up.add(s.spare.card);
+    for (const c of ALL) {
+      const p = t.deck.pose(c);
+      if (!p.visible || p.layer >= 54) continue;
+      if (p.layer !== c) out.push(`card ${c} shows face ${p.layer}`);
+      else if (!up.has(c)) out.push(`card ${c} lies face up`);
+    }
+    if (s.top && !s.over) for (const c of s.top.cards) if (t.deck.pose(c).layer !== c) out.push(`the play to beat's ${c} is face down`);
+    return out;
+  }
+
   // --- for Pip and the play scripts ---
 
   advice() {
     const s = this.state;
-    if (!s || s.turn !== 0 || s.over || !this.resolveHuman) return null;
-    const move = decide(view(s, 0), { level: COACH_LEVEL, persona: COACH, seed: `hint-${s.log.length}`, names: this.names });
+    if (!s || s.turn !== this.me || s.over || !this.resolveHuman) return null;
+    const move = decide(view(s, this.me), { level: COACH_LEVEL, persona: COACH, seed: `hint-${s.log.length}`, names: this.names });
     if (!move) return null;
     const hand = this.table.hand;
     return {
@@ -516,11 +700,12 @@ export class BigTwoGame extends Controller {
   visible() {
     const s = this.state;
     if (!s) return { phase: this.phase };
-    const mine = s.turn === 0 && !s.over && !!this.resolveHuman;
+    const me = this.me;
+    const mine = me >= 0 && s.turn === me && !s.over && !!this.resolveHuman;
     const hand = this.table.hand;
     return {
-      phase: this.phase, players: s.n, turn: s.turn, myTurn: mine, hand: sortCards(s.hands[0]), selected: mine ? hand.selectedCards() : [],
-      legal: mine ? legal(s, 0) : [], top: s.top ? { seat: s.top.seat, cards: s.top.cards.slice(), label: describe(s.top.combo), size: s.top.combo.size } : null,
+      phase: this.phase, me, players: s.n, turn: s.turn, myTurn: mine, hand: me >= 0 ? sortCards(s.hands[me]) : [], selected: mine ? hand.selectedCards() : [],
+      legal: mine ? legal(s, me) : [], top: s.top ? { seat: s.top.seat, cards: s.top.cards.slice(), label: describe(s.top.combo), size: s.top.combo.size } : null,
       table: Object.fromEntries([...this.onTable.entries()].map(([seat, cards]) => [seat, cards.slice()])), counts: s.hands.map((x) => x.length),
       leads: s.leads, passed: s.passed.slice(), opening: s.leads === 0 && !s.top, totals: this.match.totals.slice(), target: this.match.target,
       hands: this.match.hands.length, matchOver: this.match.over, options: this.options, over: s.over

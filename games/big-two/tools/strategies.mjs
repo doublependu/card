@@ -9,8 +9,10 @@ const same = (a, b) => a.type === b.type && (a.type === 'pass' || (a.cards.lengt
 /** The view a policy needs, built from what the hook shows */
 const viewOf = (s) => {
   const g = s.game;
+  // Your seat: 0 offline, any in a room (npm run mp)
+  const me = g.me ?? 0;
   return {
-    seat: 0, n: g.players, options: g.options, hand: g.hand, counts: g.counts, turn: 0, leads: g.leads, passed: g.passed, out: [], over: false,
+    seat: me, n: g.players, options: g.options, hand: g.hand, counts: g.counts, turn: me, leads: g.leads, passed: g.passed, out: [], over: false,
     top: g.top ? { seat: g.top.seat, cards: g.top.cards, combo: classify(g.top.cards) } : null, last: [], played: [], spare: null, log: [],
     must: g.opening && g.hand.includes(THREE_D) ? [THREE_D] : null
   };
@@ -87,6 +89,9 @@ async function swipe(game, s, rng) {
   for (let k = 1; k <= 6; k++) await game.page.mouse.move(pa.x + ((pb.x - pa.x) * k) / 6, pa.y + ((pb.y - pa.y) * k) / 6);
   await game.page.mouse.up();
 }
+
+/** npm run mp: a hand is one deal (about a minute in a room); 13 hands in room A cover its scripted events, 8 in room B */
+export const MP = { minutesPerHand: 1.5, hands: { A: 14, B: 8 } };
 
 export const STRATEGIES = {
   novice: (game, s, rng, lib) => perform(game, s, choose(POLICIES.novice, s), lib, rng),

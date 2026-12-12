@@ -49,13 +49,14 @@ export class Referee {
     }
     // A hand can end at the deal (Blackjack: the dealer's blackjack): then the deal's ruling is the last, with the scores
     const over = !!g.over(full);
-    return this.keep({ public: { ev: [{ type: 'deal' }], shown: this.opened(g.faceUp(full)), turn: g.turn(full), over, scores: over ? g.scores(full) : null }, updates });
+    return this.keep({ public: { ev: [{ type: 'deal' }], shown: this.opened(g.faceUp(full)), turn: g.turn(full), over, scores: over ? g.scores(full) : null, ...this.result(over), ...this.open(over) }, updates });
   }
 
-  /** A ruling on `move`: { error } or { public, updates, events } */
-  rule(move) {
+  /** A ruling on `move`: { error } or { public, updates, events }. ctx: { ts (the move's server time), start (the deal's) } for a game whose
+   * rules depend on the room's clock (Shengji's declarations: a card counts once it has been dealt) */
+  rule(move, ctx = {}) {
     const g = this.game;
-    const res = g.apply(this.full, move, this.rng);
+    const res = g.apply(this.full, move, this.rng, ctx);
     if (res.error) return { error: res.error };
     this.full = res.state;
     this.k++;
@@ -70,8 +71,18 @@ export class Referee {
     const over = g.over(this.full);
     return this.keep({
       events: res.events, updates,
-      public: { ...pub, turn: g.turn(this.full), over, scores: over ? g.scores(this.full) : null }
+      public: { ...pub, turn: g.turn(this.full), over, scores: over ? g.scores(this.full) : null, ...this.result(over), ...this.open(over) }
     });
+  }
+
+  /** An open phase follows (ROOM.open: Shengji's deal, when anyone may declare), if the game has them */
+  open(over) {
+    return !over && this.game.open?.(this.full) ? { open: true } : {};
+  }
+
+  /** At the end, the game's own record of the hand for its match (ROOM.result: bridge's contract and tricks), if it keeps one */
+  result(over) {
+    return over && this.game.result ? { result: this.game.result(this.full) } : {};
   }
 
   /** The last few rulings' public parts, by k, to log again if one was lost on its way */

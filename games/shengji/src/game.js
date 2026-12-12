@@ -41,6 +41,7 @@ export const game = {
     return items;
   },
   lessons: () => import('./lessons.js'),
+  room: () => import('./room.js'),
   learnSub: 'Nine lessons with Pip: points, trumps, the kitty, tractors and throws',
   rulesPage: () => ({
     sub: 'Tractor (Tuolaji 拖拉机, Shengji 升级, 80 Points 八十分), Pagat’s rules',

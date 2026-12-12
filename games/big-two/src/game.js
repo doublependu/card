@@ -44,6 +44,7 @@ export const game = {
     return items;
   },
   lessons: () => import('./lessons.js'),
+  room: () => import('./room.js'),
   rulesPage: () => ({
     sub: 'Big Two (Choh Dai Di), Pagat’s rules',
     body: [

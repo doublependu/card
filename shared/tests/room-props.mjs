@@ -50,11 +50,16 @@ export function roomProperties(game, { hands = 40, options = {}, seed = 'props',
     const pages = startViews(game, full, aliases);
     const viewers = viewersOf(full.n);
     for (let step = 0; step < maxMoves && !game.over(full); step++) {
+      // In an open phase (game.open: Shengji's deal) every seat may move, and the table (game.tableMoves)
+      const open = !!game.open?.(full);
       const seat = game.turn(full);
+      const movers = open ? Array.from({ length: full.n }, (_, s) => s) : [seat];
       const where = `hand ${h}, move ${step}`;
       // Your choices are the same
-      const mine = game.mask(full, seat, aliases);
-      if (!same(game.legal(mine, seat), game.legal(full, seat))) bad(`${where}: seat ${seat}'s legal moves differ on its page`);
+      for (const s of movers) {
+        const mine = game.mask(full, s, aliases);
+        if (!same(game.legal(mine, s), game.legal(full, s))) bad(`${where}: seat ${s}'s legal moves differ on its page`);
+      }
       // Nothing leaks: the state
       if (step % leakEvery === 0) {
         const up = game.faceUp(full);
@@ -67,7 +72,8 @@ export function roomProperties(game, { hands = 40, options = {}, seed = 'props',
           if (!same(game.mask(other, v, aliases.renamed(f)), game.mask(full, v, aliases))) bad(`${where}: viewer ${v}'s masked state shows a card it can't see`);
         }
       }
-      const moves = game.legal(full, seat);
+      const moves = open ? [...movers.flatMap((s) => game.legal(full, s)), ...(game.tableMoves?.(full) ?? [])] : game.legal(full, seat);
+      if (!moves.length) { bad(`${where}: no move to make`); break; }
       const move = moves[randomInt(pick, moves.length)];
       const before = Aliases.from(aliases.toJSON(), null);
       const res = game.apply(full, move, rng);

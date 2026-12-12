@@ -9,10 +9,12 @@ const same = (a, b) => a.type === b.type && (a.type === 'play' ? a.cards.length 
 /** The view a policy needs, built from what the hook shows */
 const viewOf = (s) => {
   const g = s.game;
+  // Your seat: 0 offline, any in a room (npm run mp)
+  const me = g.me ?? 0;
   return {
-    seat: 0, n: 3, options: g.options, phase: g.rulesPhase, hand: g.hand, counts: g.counts, first: g.first, bids: g.bids, high: g.high,
+    seat: me, n: 3, options: g.options, phase: g.rulesPhase, hand: g.hand, counts: g.counts, first: g.first, bids: g.bids, high: g.high,
     highSeat: g.bids.filter((b) => b.bid).pop()?.seat ?? -1, landlord: g.landlord, bid: g.bid, kitty: g.landlordCards,
-    top: g.top ? { seat: g.top.seat, cards: g.top.cards, combo: classify(g.top.cards) } : null, turn: 0, leads: g.leads, passes: g.passes,
+    top: g.top ? { seat: g.top.seat, cards: g.top.cards, combo: classify(g.top.cards) } : null, turn: me, leads: g.leads, passes: g.passes,
     last: [null, null, null], out: [], over: false, played: g.played, playCount: g.playCount, bombs: g.bombs, log: g.played.map(() => ({}))
   };
 };
@@ -94,6 +96,9 @@ async function swipe(game, s, rng) {
   for (let k = 1; k <= 6; k++) await game.page.mouse.move(pa.x + ((pb.x - pa.x) * k) / 6, pa.y + ((pb.y - pa.y) * k) / 6);
   await game.page.mouse.up();
 }
+
+/** npm run mp: three seats, so no robot in room A; a long match (a hand everyone passes doesn't count), 14 hands in A, 8 in B */
+export const MP = { rules: { hands: 40 }, minutesPerHand: 1.5, hands: { A: 14, B: 8 } };
 
 export const STRATEGIES = {
   novice: (game, s, rng, lib) => perform(game, s, choose(POLICIES.novice, s), lib, rng),

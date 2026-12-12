@@ -2,11 +2,12 @@
 // bid on the bidder's plate), the landlord's three cards turned up and handed over, then the play: robots in their worker, you through
 // your hand and the action bar. The table shows each player's last play in front of them, the play to beat raised and lit, the round
 // swept to the middle when two pass in a row, sparks for a bomb, and the landlord's plate in its hat. Lessons run the same controller
-// with a stacked deck and scripted robots.
+// with a stacked deck and scripted robots. In a room (shared/src/net/room-page.js) the same drawing runs from this page's masked state,
+// and `me` is your seat there (0 offline).
 
 import { Controller, Stopped } from '@card/shared/game/controller.js';
 import { createRobotHost } from '@card/shared/bots/host.js';
-import { seatRobots, COACH } from '@card/shared/bots/robots.js';
+import { seatRobots, COACH, DIFFICULTIES } from '@card/shared/bots/robots.js';
 import { cryptoRng, seededRng } from '@card/shared/rules/deck.js';
 import { newMatch, addHand, endMatch } from '@card/shared/rules/match.js';
 import { cardText, cardsText } from '@card/shared/cards/ids.js';
@@ -16,7 +17,7 @@ import { announce, toast } from '@card/shared/ui/dom.js';
 import { FELT_Y, CARD_W, CARD_H, pileY } from '@card/shared/table/layout.js';
 import { faceUp, faceDown } from '@card/shared/cards/deck-view.js';
 import { Vector3 } from 'three';
-import { create, apply, view, legal, classify, describe, shortName, playFor, whyNot, sortCards, rankKey, ALL, DEFAULT_OPTIONS, partnerOf } from './rules/doudizhu.js';
+import { create, apply, view, legal, legalFromView, classify, describe, shortName, playFor, whyNot, sortCards, rankKey, ALL, DEFAULT_OPTIONS, partnerOf } from './rules/doudizhu.js';
 import { decide, scoreMoves, COACH_LEVEL } from './bots/decide.js';
 import { groupHand } from './bots/plan.js';
 import { explainHand, stakeText } from './explain.js';
@@ -59,7 +60,11 @@ export class DoudizhuGame extends Controller {
     this.options = { reveal: rules.reveal !== false && rules.reveal !== 'false', hands: Number(rules.hands ?? DEFAULT_OPTIONS.hands) };
     this.rng = this.seed ? seededRng(`doudizhu-${this.seed}`) : cryptoRng();
     this.robots = seatRobots(3, this.seed ? seededRng(`seats-${this.seed}`) : null);
+    // Your seat, and each seat's name and colour (offline: you at 0, the robots round the table)
+    this.me = 0;
     this.names = this.robots.map((r, s) => (s === 0 ? 'You' : r.name));
+    this.colors = this.robots.map((r) => r.look.body);
+    this.cancelled = false;
     this.match = options.match ?? newMatch({ players: 3, target: null, dealer: 2 });
     this.host = createRobotHost({ decide, seeded: !!this.seed, worker: () => new Worker(new URL('./bots/worker.js', import.meta.url), { type: 'module' }) });
     this.state = null;
@@ -94,7 +99,7 @@ export class DoudizhuGame extends Controller {
     const t = this.table;
     const gap = this.gapFor(cards.length);
     const spot = t.playSpot(seat);
-    const inward = seat === 0 ? 0 : -Math.sign(spot.x) * Math.max(0, ((cards.length - 1) * gap - SPAN) / 2);
+    const inward = seat === t.seating.me ? 0 : -Math.sign(spot.x) * Math.max(0, ((cards.length - 1) * gap - SPAN) / 2);
     return (k, n) => {
       const p = t.playPose(seat, k, n, { raise, gap });
       p.pos.x += inward;
@@ -184,13 +189,13 @@ export class DoudizhuGame extends Controller {
     this.markRoles(state.phase === 'play' ? state.landlord : -1);
     this.robots.forEach((r, s) => t.plates.set(s, { out: false, winner: false, count: null }));
     this.hud.setStake(state.phase === 'play' ? state.bid : 0, state.bombs);
-    this.hud.setKitty(state.phase === 'play' && (this.options.reveal || state.landlord === 0) ? sortCards(state.kitty) : null);
+    this.hud.setKitty(state.phase === 'play' && (this.options.reveal || state.landlord === this.me) ? sortCards(state.kitty) : null);
     this.hud.setSeen([], state.played);
     await t.shuffle(ALL, this.rng);
     this.check();
     await this.dealAnimation(state);
     this.check();
-    this.hud.setSeen(state.hands[0], state.played);
+    this.hud.setSeen(this.mine(state), state.played);
     this.updatePlates();
     let s = state;
     if (s.phase === 'bid') {
@@ -205,7 +210,7 @@ export class DoudizhuGame extends Controller {
       await this.gate();
       const seat = s.turn;
       t.plates.setActing(seat);
-      const move = seat === 0 ? await this.humanMove(s) : await this.robotMove(seat, s);
+      const move = seat === this.me ? await this.humanMove(s) : await this.robotMove(seat, s);
       this.check();
       let res = apply(s, move);
       if (res.error) {
@@ -257,10 +262,11 @@ export class DoudizhuGame extends Controller {
     if (c === null || c === undefined) return;
     const t = this.table;
     const who = state.first;
-    const words = `The face-up card, ${cardText(c)}, went to ${who === 0 ? 'you' : this.robots[who].name}, so ${who === 0 ? 'you bid' : `${this.robots[who].name} bids`} first.`;
+    const mine = who === t.handSeat;
+    const words = `The face-up card, ${cardText(c)}, went to ${mine ? 'you' : this.names[who]}, so ${mine ? 'you bid' : `${this.names[who]} bids`} first.`;
     toast(words, 2.6);
     announce(words);
-    if (who === 0) {
+    if (mine) {
       t.hand.setGlow([c]);
       await this.wait(1.1);
       t.hand.setGlow([]);
@@ -320,6 +326,7 @@ export class DoudizhuGame extends Controller {
     if (this.beforeHuman) await this.beforeHuman(state);
     this.check();
     for (;;) {
+      if (this.cancelled) throw new Stopped();
       const move = state.phase === 'bid' ? await this.humanBid(state) : await this.humanPlay(state);
       this.check();
       if (!move) throw new Stopped();
@@ -338,10 +345,11 @@ export class DoudizhuGame extends Controller {
   /** Your bid: 1, 2 or 3 (higher than the bid so far), or Pass */
   async humanBid(state) {
     const high = state.high;
-    const by = high ? (state.highSeat === 0 ? 'you' : this.robots[state.highSeat].name) : '';
+    const me = this.me;
+    const by = high ? (state.highSeat === me ? 'you' : this.names[state.highSeat]) : '';
     const info = high ? `${by === 'you' ? 'You' : by} bid ${high}. Bid higher to be the landlord, or pass.` : 'Bid to be the landlord (the bid is the stake), or pass.';
-    this.ui = { state, moves: legal(state, 0), base: info };
-    this.app.coach?.showHint(true);
+    this.ui = { state, moves: legal(state, me), base: info };
+    if (this.hints !== false) this.app.coach?.showHint(true);
     const buttons = [
       { id: 'bid-0', label: 'Pass', kind: 'pass', key: 'p' },
       ...[1, 2, 3].map((b) => ({ id: `bid-${b}`, label: String(b), sub: b === 3 ? 'ends it' : 'bid', kind: b === 3 ? 'primary' : 'ghost', key: String(b), disabled: b <= high }))
@@ -351,29 +359,30 @@ export class DoudizhuGame extends Controller {
     this.app.coach?.showHint(false);
     this.ui = null;
     if (!id) return null;
-    return { type: 'bid', seat: 0, bid: Number(id.slice(4)) };
+    return { type: 'bid', seat: me, bid: Number(id.slice(4)) };
   }
 
   /** Your play: select cards, then Play, or Pass; Hint picks plays for you; a double tap plays; Group arranges the hand into plays */
   async humanPlay(state) {
     const t = this.table;
     const hand = t.hand;
-    const moves = legal(state, 0);
+    const me = this.me;
+    const moves = legal(state, me);
     const plays = moves.filter((m) => m.type === 'play');
     const canPass = moves.some((m) => m.type === 'pass');
     const top = state.top;
-    const partner = partnerOf(state, 0);
-    const by = top ? (top.seat === 0 ? 'your' : `${this.robots[top.seat].name}’s`) : '';
+    const partner = partnerOf(state, me);
+    const by = top ? (top.seat === me ? 'your' : `${this.names[top.seat]}’s`) : '';
     const what = top ? lower(describe(top.combo)) : '';
-    const base = !top ? (state.leads === 0 && state.landlord === 0 ? 'You’re the landlord: lead anything.' : 'Your lead: any combination.')
-      : top.seat === partner ? `${this.robots[partner].name}, your partner, is winning with ${what}: pass, or play over it.`
+    const base = !top ? (state.leads === 0 && state.landlord === me ? 'You’re the landlord: lead anything.' : 'Your lead: any combination.')
+      : top.seat === partner ? `${this.names[partner]}, your partner, is winning with ${what}: pass, or play over it.`
         : plays.length ? `Beat ${by} ${what}, or pass.` : `Nothing you hold beats ${by} ${what}: pass.`;
     this.ui = { state, moves, plays, base, hints: this.hintOrder(state, moves), hintAt: -1 };
     this.refreshDim();
     hand.tapToPlay = false;
     hand.onTap = null;
     hand.setEnabled(true);
-    this.app.coach?.showHint(true);
+    if (this.hints !== false) this.app.coach?.showHint(true);
     const move = await new Promise((resolve) => {
       this.resolveHuman = resolve;
       hand.onSelect = (cards) => this.updatePlay(cards);
@@ -390,8 +399,8 @@ export class DoudizhuGame extends Controller {
         { id: 'pass', label: 'Pass', kind: 'pass', key: 'p', disabled: !canPass, sub: canPass ? '' : 'you lead' },
         { id: 'play', label: 'Play', kind: 'primary', key: 'Enter', disabled: true, sub: 'pick cards' }
       ], { info: base }).then((id) => {
-        if (id === 'pass') resolve({ type: 'pass', seat: 0 });
-        else if (id === 'play') resolve(playFor(state, 0, hand.selectedCards()));
+        if (id === 'pass') resolve({ type: 'pass', seat: me });
+        else if (id === 'play') resolve(playFor(state, me, hand.selectedCards()));
         else if (id === null) resolve(null);
       });
       if (hand.selected.size) hand.clearSelection(); else this.updatePlay([]);
@@ -417,7 +426,7 @@ export class DoudizhuGame extends Controller {
       return;
     }
     const combo = classify(cards);
-    const move = playFor(u.state, 0, cards);
+    const move = playFor(u.state, this.me, cards);
     if (move) {
       a.update('play', { disabled: false, sub: shortName(combo) });
       a.setInfo(u.state.top ? `${describe(combo)} beats ${lower(describe(u.state.top.combo))}.` : `${describe(combo)}: Play to lead it.`);
@@ -426,7 +435,7 @@ export class DoudizhuGame extends Controller {
     const top = u.state.top?.combo;
     const short = !combo ? 'not a play' : top && (combo.type !== top.type || combo.size !== top.size) ? 'wrong shape' : 'too low';
     a.update('play', { disabled: true, sub: short });
-    a.setInfo(whyNot(u.state, 0, cards) ?? u.base);
+    a.setInfo(whyNot(u.state, this.me, cards) ?? u.base);
   }
 
   /** Hint: the plays that beat the table, weakest first (bombs last); on a lead, the coach's favourites first. One per press. */
@@ -434,7 +443,7 @@ export class DoudizhuGame extends Controller {
     const plays = moves.filter((m) => m.type === 'play');
     if (plays.length <= 1) return plays;
     if (state.top) return plays;
-    const scored = scoreMoves(view(state, 0), plays, { persona: COACH, names: this.names });
+    const scored = scoreMoves(view(state, this.me), plays, { persona: COACH, names: this.names });
     return scored.sort((a, b) => b.score - a.score).map((x) => x.move);
   }
 
@@ -490,12 +499,15 @@ export class DoudizhuGame extends Controller {
 
   async present(events, state) {
     const t = this.table;
+    this.state = state;
+    const me = t.handSeat;
+    const who = (seat) => (seat === me ? 'You' : this.names[seat]);
     for (const e of events) {
       this.check();
       if (e.type === 'bid') {
         t.plates.set(e.seat, { note: e.bid ? `Bid ${e.bid}` : 'Pass' });
         this.hud.setStake(0, 0);
-        announce(`${this.names[e.seat]} ${e.bid ? `${e.seat === 0 ? 'bid' : 'bids'} ${e.bid}` : e.seat === 0 ? 'pass' : 'passes'}`);
+        announce(`${who(e.seat)} ${e.bid ? `${e.seat === me ? 'bid' : 'bids'} ${e.bid}` : e.seat === me ? 'pass' : 'passes'}`);
         await this.wait(0.25);
       } else if (e.type === 'landlord') {
         await this.wait(0.35);
@@ -506,7 +518,7 @@ export class DoudizhuGame extends Controller {
         await this.showPlay(e, state);
       } else if (e.type === 'pass') {
         t.plates.set(e.seat, { note: 'Pass' });
-        announce(`${this.names[e.seat]} ${e.seat === 0 ? 'pass' : 'passes'}`);
+        announce(`${who(e.seat)} ${e.seat === me ? 'pass' : 'passes'}`);
       } else if (e.type === 'round') {
         await this.wait(0.45);
         t.glow([]);
@@ -516,7 +528,7 @@ export class DoudizhuGame extends Controller {
         await this.sweep(cards);
         t.plates.clearNotes();
         t.plates.set(e.leader, { note: 'Leads' });
-        announce(`${this.names[e.winner]} ${e.winner === 0 ? 'win' : 'wins'} the round and ${e.winner === 0 ? 'lead' : 'leads'}`);
+        announce(`${who(e.winner)} ${e.winner === me ? 'win' : 'wins'} the round and ${e.winner === me ? 'lead' : 'leads'}`);
       } else if (e.type === 'out') {
         t.plates.set(e.seat, { winner: true, note: 'Out!' });
       } else if (e.type === 'over') {
@@ -532,40 +544,48 @@ export class DoudizhuGame extends Controller {
     const t = this.table;
     const L = e.seat;
     const kitty = e.kitty;
-    const show = this.options.reveal || L === 0;
+    const mine = L === t.handSeat;
+    const show = this.options.reveal || mine;
     this.phase = 'play';
     t.plates.clearNotes();
     this.markRoles(L);
     t.plates.set(L, { note: `Bid ${e.bid}` });
     this.hud.setStake(e.bid, 0);
-    const words = `${L === 0 ? 'You are' : `${this.robots[L].name} is`} the landlord (stake ${e.bid}).`;
+    const words = `${mine ? 'You are' : `${this.names[L]} is`} the landlord (stake ${e.bid}).`;
     announce(words);
     if (show) {
       for (const c of kitty) t.setFace(c, c % 54);
       this.kittyUp = true;
       await t.move(kitty, (k, n) => t.centrePose(k, n, { z: KITTY_Z, up: true }), { duration: this.fast ? 0.05 : 0.35, stagger: 0.08, lift: 0.03 });
       this.check();
-      toast(`${words} ${L === 0 ? 'You take' : 'It takes'} ${cardsText(sortCards(kitty))}.`, 2.6);
+      toast(`${words} ${mine ? 'You take' : 'It takes'} ${cardsText(sortCards(kitty))}.`, 2.6);
       await this.wait(1.3);
       this.check();
     } else toast(words, 2.2);
     this.kittyUp = false;
-    if (L !== 0) for (const c of kitty) t.setFace(c, null);
-    t.hand.reserve(L === 0 ? 20 : 17);
+    if (!mine) for (const c of kitty) t.setFace(c, null);
+    t.hand.reserve(mine ? 20 : 17);
     await t.give(L, kitty, { stagger: 0.06 });
     this.check();
-    if (L === 0) {
+    if (mine) {
       t.hand.setGlow(kitty);
       setTimeout(() => { if (!this.stopped && !this.resolveHuman) this.table.hand.setGlow([]); }, 1600);
     }
     this.regroup();
     this.hud.setKitty(show ? sortCards(kitty) : null);
-    this.hud.setSeen(state.hands[0], state.played);
+    this.hud.setSeen(this.mine(state), state.played);
+  }
+
+  /** Your cards (none for a page watching a room) */
+  mine(state) {
+    const me = this.table.handSeat;
+    return me >= 0 ? state.hands[me] : [];
   }
 
   async showPlay(e, state) {
     const t = this.table;
-    const name = this.names[e.seat];
+    const me = t.handSeat;
+    const name = e.seat === me ? 'You' : this.names[e.seat];
     const before = this.onTable.get(e.seat) ?? [];
     if (before.length) { this.onTable.delete(e.seat); await this.sweep(before, 0.22); }
     // The play it beat steps down
@@ -578,16 +598,16 @@ export class DoudizhuGame extends Controller {
     const shape = this.isPortrait();
     const p = t.play(e.seat, e.cards, this.poseFor(e.seat, e.cards, RAISE), { duration: this.fast ? 0.05 : 0.34, stagger: this.fast ? 0 : Math.min(0.035, 0.3 / e.cards.length) });
     // The hand forgets its groups when cards leave: arrange it again at once
-    if (e.seat === 0) this.regroup();
+    if (e.seat === me) this.regroup();
     await p;
     this.onTable.set(e.seat, e.cards);
     this.topCards = e.cards;
     if (shape !== this.isPortrait()) t.move(e.cards, this.poseFor(e.seat, e.cards, RAISE), { duration: 0.2, lift: 0 });
     t.glow(e.cards, 0.32);
     const count = state.hands[e.seat].length;
-    t.plates.set(e.seat, { note: shortName(e.combo), count: e.seat === 0 ? null : count });
+    t.plates.set(e.seat, { note: shortName(e.combo), count: e.seat === me ? null : count });
     this.markLastCards(state);
-    this.hud.setSeen(state.hands[0], state.played);
+    this.hud.setSeen(this.mine(state), state.played);
     if (e.bomb) {
       const spot = t.playSpot(e.seat);
       t.sparks?.burst(new Vector3(spot.x, FELT_Y + 0.02, spot.z), e.combo.type === 'rocket' ? 90 : 60);
@@ -595,19 +615,21 @@ export class DoudizhuGame extends Controller {
       this.hud.setStake(state.bid, state.bombs);
       toast(`${e.combo.type === 'rocket' ? 'The rocket' : 'A bomb'}! The stake doubles: now ${state.bid * 2 ** state.bombs}.`, 2);
     }
-    announce(`${name} ${e.seat === 0 ? 'play' : 'plays'} ${describe(e.combo)}${e.seat !== 0 && count <= 2 && count > 0 ? `. ${name} has ${count === 1 ? 'one card' : 'two cards'} left` : ''}`);
-    if (e.seat !== 0 && count === 1 && !state.over) this.app.sound.play('select');
+    announce(`${name} ${e.seat === me ? 'play' : 'plays'} ${describe(e.combo)}${e.seat !== me && count <= 2 && count > 0 ? `. ${name} has ${count === 1 ? 'one card' : 'two cards'} left` : ''}`);
+    if (e.seat !== me && count === 1 && !state.over) this.app.sound.play('select');
   }
 
   async showOver(e, state) {
     const t = this.table;
     const L = state.landlord;
-    const mine = L === 0 ? e.winner === 0 : e.winner !== L;
-    this.app.sound.play(mine ? 'win' : 'lose');
+    const me = t.handSeat;
+    const mine = me < 0 ? null : L === me ? e.winner === me : e.winner !== L;
+    this.app.sound.play(mine === null ? 'play' : mine ? 'win' : 'lose');
     t.glow([]);
     if (e.spring || e.antiSpring) toast(`${e.spring ? 'A spring' : 'An anti-spring'}! The stake doubles: ${state.stake}.`, 2.4);
     // Everyone's cards turn up where they sit
-    for (let s = 1; s < 3; s++) {
+    for (let s = 0; s < 3; s++) {
+      if (s === me) continue;
       const cards = sortCards(state.hands[s]);
       if (!cards.length) continue;
       t.fans.set(s, cards);
@@ -619,7 +641,8 @@ export class DoudizhuGame extends Controller {
 
   /** A robot down to one card glows its last card (its plate glows amber at two or fewer) */
   markLastCards(state) {
-    for (let s = 1; s < 3; s++) {
+    for (let s = 0; s < 3; s++) {
+      if (s === this.table.handSeat) continue;
       const h = state.hands[s];
       if (h.length === 1 && !state.over) this.table.deck.set(h[0], { glow: 0.7 });
     }
@@ -628,7 +651,7 @@ export class DoudizhuGame extends Controller {
   updatePlates() {
     const s = this.state;
     if (!s) return;
-    for (let seat = 0; seat < 3; seat++) this.table.plates.set(seat, { count: seat === 0 ? null : s.hands[seat].length });
+    for (let seat = 0; seat < 3; seat++) this.table.plates.set(seat, { count: seat === this.table.handSeat ? null : s.hands[seat].length });
   }
 
   // --- results ---
@@ -681,12 +704,203 @@ export class DoudizhuGame extends Controller {
     };
   }
 
+  // --- in a room: shared/src/net/room-page.js draws this page's masked state through these ---
+
+  /** The seats: `me` drawn at the bottom, `hand` the seat whose cards are your hand (-1 watching), each seat's name and colour */
+  seatRoom({ me, hand, names, colors }) {
+    const t = this.table;
+    this.me = hand;
+    this.names = names;
+    this.colors = colors;
+    t.setSeats(3, { me, hand, direction: 'ccw' });
+    t.pillows.colour?.(Object.fromEntries(colors.map((c, s) => [t.seating.place(s), c])));
+    names.forEach((name, s) => t.plates.set(s, { name: s === hand ? `${name} (you)` : name, color: colors[s], count: null, note: '', tag: '', role: '', warnAt: 2, out: false, winner: false, acting: false }));
+    this.hud.show(true);
+    t.setReserveTop(HUD_ROW);
+  }
+
+  /** The table laid out from a masked state at once: on joining, sitting down, and catching up */
+  lay(state) {
+    const t = this.table;
+    this.state = state;
+    this.phase = state.over ? 'result' : state.phase === 'bid' ? 'bid' : 'play';
+    const me = t.handSeat;
+    const ended = state.over && !state.redeal;
+    t.hand.reserve(state.landlord === me ? 20 : 17);
+    t.fans.clear();
+    t.glow([]);
+    this.markRoles(state.landlord);
+    for (let s = 0; s < 3; s++) {
+      if (s === me) continue;
+      const cards = ended ? sortCards(state.hands[s]) : state.hands[s];
+      t.fans.set(s, cards.slice());
+      cards.forEach((c, k) => {
+        t.deck.set(c, { ...t.fanPose(s, k, cards.length), ...(ended ? { quat: faceUp(0) } : {}), visible: true, glow: 0, dim: 0 });
+        t.setFace(c, ended ? c % 54 : null);
+      });
+    }
+    // The landlord's cards face down in the middle during the auction (after it, they're in the landlord's hand)
+    this.kittyUp = false;
+    if (state.landlord < 0) state.kitty.forEach((c, k) => { t.deck.set(c, { ...t.centrePose(k, 3, { z: KITTY_Z, up: false }), visible: true, glow: 0, dim: 0 }); t.setFace(c, null); });
+    // The round's plays in front of their seats (the play to beat raised), and the rounds before swept face down into the middle
+    this.onTable.clear();
+    this.topCards = [];
+    this.pile = 0;
+    if (state.top) {
+      state.last.forEach((x, seat) => { if (Array.isArray(x)) this.onTable.set(seat, sortCards(x)); });
+      this.topCards = this.onTable.get(state.top.seat) ?? state.top.cards.slice();
+    }
+    const showing = new Set([...this.onTable.values()].flat());
+    for (const c of state.played) if (!showing.has(c)) this.toPile(c, true);
+    for (const [seat, cards] of this.onTable) {
+      const pose = this.poseFor(seat, cards, cards === this.topCards ? RAISE : 0);
+      cards.forEach((c, k) => { t.deck.set(c, { ...pose(k, cards.length), visible: true, glow: 0, dim: 0 }); t.setFace(c, c % 54); });
+    }
+    if (this.topCards.length && !state.over) t.glow(this.topCards, 0.32);
+    if (me >= 0) {
+      for (const c of state.hands[me]) t.setFace(c, c % 54);
+      t.hand.set(state.hands[me]);
+    } else t.hand.set([]);
+    this.regroup();
+    t.plates.clearNotes();
+    if (state.phase === 'bid' || state.redeal) for (const b of state.bids) t.plates.set(b.seat, { note: b.bid ? `Bid ${b.bid}` : 'Pass' });
+    else if (state.top) state.last.forEach((x, seat) => { if (x) t.plates.set(seat, { note: x === 'pass' ? 'Pass' : shortName(classify(x)) }); });
+    for (let s = 0; s < 3; s++) t.plates.set(s, { out: false, winner: ended && state.winner === s });
+    if (ended) t.plates.set(state.winner, { note: 'Out!' });
+    const shown = state.landlord >= 0 && (this.options.reveal || state.landlord === me);
+    this.hud.setStake(state.bid, state.bombs);
+    this.hud.setKitty(shown ? sortCards(state.kitty) : null);
+    this.hud.setSeen(this.mine(state), state.played);
+    this.updatePlates();
+    this.markLastCards(state);
+    t.plates.setActing(state.over ? -1 : state.turn);
+    t.changed();
+  }
+
+  /** The shuffle, the deal and the face-up card, drawn from the masked state after the deal */
+  async dealShow(state) {
+    const t = this.table;
+    this.state = state;
+    this.phase = 'deal';
+    this.onTable.clear();
+    this.topCards = [];
+    this.pile = 0;
+    this.kittyUp = false;
+    t.glow([]);
+    t.hand.reserve(17);
+    t.hand.setGroups(null);
+    t.plates.clearNotes();
+    this.markRoles(-1);
+    for (let s = 0; s < 3; s++) t.plates.set(s, { out: false, winner: false, count: null });
+    this.hud.setStake(0, 0);
+    this.hud.setKitty(null);
+    this.hud.setSeen([], []);
+    await t.shuffle(ALL, this.rng);
+    this.check();
+    await this.dealAnimation(state);
+    this.check();
+    this.hud.setSeen(this.mine(state), state.played);
+    this.updatePlates();
+    this.phase = 'bid';
+    await this.showMarker(state);
+    t.plates.setActing(state.turn);
+  }
+
+  /** Your turn in a room: your move, or null if it's taken away (cancelAsk) */
+  async ask(state) {
+    this.state = state;
+    this.cancelled = false;
+    try {
+      return await this.humanMove(state);
+    } catch (error) {
+      if (error instanceof Stopped) return null;
+      throw error;
+    }
+  }
+
+  cancelAsk() {
+    this.cancelled = true;
+    this.resolveHuman?.(null);
+    this.app.actions.cancel();
+  }
+
+  /** A robot's move on the dealing page: a Normal robot, from the seat's view */
+  async decideFor(seat, v, { persona }) {
+    const moves = legalFromView(v);
+    const [move] = await Promise.all([
+      this.host.decide(v, { level: DIFFICULTIES.normal, persona, seed: null, names: this.names }),
+      this.think(seat, v.phase === 'bid' ? 0.5 : moves.length > 8 ? 0.7 : moves.length > 2 ? 0.4 : 0.15)
+    ]);
+    if (!move) return null;
+    return move.type === 'play' ? { type: 'play', seat, cards: sortCards(move.cards) } : move.type === 'bid' ? { type: 'bid', seat, bid: move.bid } : { type: move.type, seat };
+  }
+
+  /** Each seat's tag (deals, away, robot playing) and who is to play */
+  plates({ tags, acting }) {
+    tags.forEach((tag, s) => this.table.plates.set(s, { tag }));
+    this.table.plates.setActing(acting);
+  }
+
+  /** The hand's result card in a room */
+  resultCard({ state: s, scores, totals, names, me, next }) {
+    const who = (seat) => (seat === me ? 'You' : names[seat]);
+    if (s.redeal) {
+      return showResult(this.app, {
+        title: 'Thrown in', sub: 'Everyone passed: the cards are dealt again. This hand doesn’t count.',
+        rows: [['Match', totals.map((x, i) => `${who(i)} ${signed(x)}`).join(' · ')]], next
+      });
+    }
+    const L = s.landlord;
+    const lordWon = s.winner === L;
+    const title = me < 0 ? (lordWon ? `${names[L]}, the landlord, won` : 'The peasants won')
+      : L === me ? (lordWon ? 'You won as the landlord!' : 'The peasants beat you')
+        : lordWon ? `${names[L]}, the landlord, won` : `You and ${names[partnerOf(s, me)]} won!`;
+    const rows = [0, 1, 2].map((seat) => [`${who(seat)}${seat === L ? ', landlord' : ''}`, `${signed(scores[seat] ?? 0)}  (total ${signed(totals[seat])})`, (scores[seat] ?? 0) > 0 ? 'plus' : 'minus']);
+    return showResult(this.app, {
+      title, sub: `${stakeText(s)}. The landlord ${lordWon ? 'wins' : 'pays'} ${s.stake} ${lordWon ? 'from' : 'to'} each peasant.`,
+      rows, why: loadSettings().hints && this.hints !== false ? explainHand(s, names.map((n, i) => who(i))) : null, next
+    });
+  }
+
+  /** The score sheet in a room: points after each hand (L the landlord); a deal thrown in scores nothing */
+  roomSheet({ match: m, names }) {
+    return {
+      title: 'Score sheet', sub: `Points after each hand; the most after ${m.length} hands wins`,
+      body: sheetBox({
+        columns: names, rows: m.hands.map((hh, i) => [`Hand ${i + 1}`, ...hh.scores.map((x) => (hh.extra?.redeal ? '·' : signed(x)))]), totals: m.totals.map(signed),
+        note: 'The landlord wins or pays the stake to each peasant. · marks a deal everyone passed, thrown in.'
+      })
+    };
+  }
+
+  /** For the room checks: what the table draws against the state, as a list of differences */
+  drawnProblems() {
+    const s = this.state, t = this.table, out = [];
+    if (!s) return out;
+    const me = t.handSeat;
+    const list = (a) => a.slice().sort((x, y) => x - y).join(',');
+    if (me >= 0 && list(t.hand.cards) !== list(s.hands[me])) out.push(`your hand ${list(t.hand.cards)}, not ${list(s.hands[me])}`);
+    for (let seat = 0; seat < 3; seat++) if (seat !== me && list(t.fans.get(seat) ?? []) !== list(s.hands[seat])) out.push(`seat ${seat + 1} holds ${(t.fans.get(seat) ?? []).length}, not ${s.hands[seat].length}`);
+    const up = new Set([...(me >= 0 ? s.hands[me] : []), ...(s.over && !s.redeal ? s.hands.flat() : [])]);
+    for (const cards of this.onTable.values()) for (const c of cards) up.add(c);
+    if (this.kittyUp) for (const c of s.kitty) up.add(c);
+    if (s.marker !== null && s.marker !== undefined) up.add(s.marker);
+    for (const c of ALL) {
+      const p = t.deck.pose(c);
+      if (!p.visible || p.layer >= 54) continue;
+      if (p.layer !== c % 54) out.push(`card ${c} shows face ${p.layer}`);
+      else if (!up.has(c)) out.push(`card ${c} lies face up`);
+    }
+    if (s.top && !s.over) for (const c of s.top.cards) if (t.deck.pose(c).layer !== c % 54) out.push(`the play to beat's ${c} is face down`);
+    return out;
+  }
+
   // --- for Pip and the play scripts ---
 
   advice() {
     const s = this.state;
-    if (!s || s.turn !== 0 || s.over || !this.ui) return null;
-    const move = decide(view(s, 0), { level: COACH_LEVEL, persona: COACH, seed: `hint-${s.log.length}`, names: this.names });
+    if (!s || s.turn !== this.me || s.over || !this.ui) return null;
+    const move = decide(view(s, this.me), { level: COACH_LEVEL, persona: COACH, seed: `hint-${s.log.length}`, names: this.names });
     if (!move) return null;
     const hand = this.table.hand;
     return {
@@ -714,12 +928,13 @@ export class DoudizhuGame extends Controller {
   visible() {
     const s = this.state;
     if (!s) return { phase: this.phase };
-    const mine = s.turn === 0 && !s.over && !!this.ui;
+    const me = this.me;
+    const mine = me >= 0 && s.turn === me && !s.over && !!this.ui;
     const hand = this.table.hand;
-    const shown = s.phase !== 'bid' && (this.options.reveal || s.landlord === 0);
+    const shown = s.phase !== 'bid' && (this.options.reveal || s.landlord === me);
     return {
-      phase: this.phase, rulesPhase: s.phase, players: 3, turn: s.turn, myTurn: mine, hand: sortCards(s.hands[0]), selected: mine && s.phase === 'play' ? hand.selectedCards() : [],
-      legal: mine ? legal(s, 0) : [], top: s.top ? { seat: s.top.seat, cards: s.top.cards.slice(), label: describe(s.top.combo), type: s.top.combo.type, size: s.top.combo.size } : null,
+      phase: this.phase, rulesPhase: s.phase, me, players: 3, turn: s.turn, myTurn: mine, hand: me >= 0 ? sortCards(s.hands[me]) : [], selected: mine && s.phase === 'play' ? hand.selectedCards() : [],
+      legal: mine ? legal(s, me) : [], top: s.top ? { seat: s.top.seat, cards: s.top.cards.slice(), label: describe(s.top.combo), type: s.top.combo.type, size: s.top.combo.size } : null,
       table: Object.fromEntries([...this.onTable.entries()].map(([seat, cards]) => [seat, cards.slice()])), kitty: this.kittyUp ? s.kitty.slice() : [],
       landlordCards: shown ? s.kitty.slice() : null, counts: s.hands.map((x) => x.length), bids: s.bids.map((b) => ({ ...b })), high: s.high,
       landlord: s.landlord, bid: s.bid, bombs: s.bombs, played: s.played.slice(), playCount: s.playCount.slice(), first: s.first, stake: s.bid ? s.bid * 2 ** s.bombs : 0, leads: s.leads, passes: s.passes, grouped: this.grouped,

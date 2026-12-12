@@ -277,10 +277,12 @@ then has Play with friends, and the pause screen in a room has the room's items.
 - `state.js` (pure): the room as its log builds it, applied in the log's order on every page: `createNet(settings, game)`,
   `netApply(net, op, { pid, ts }, { count, game }) → { net, error }`. Ops: `seat`, `leave`, `go`/`stop` (Deal), `screen` (this screen is
   the table), `dealer` (Deal from my page), `start { no, commits }`, `move { no, k, seat, m }`, `rule { no, k, ev, shown, turn, over,
-  scores }` (every shown card must open its commitment), `refuse`, `ready` (Next hand), `void` (the dealing page went quiet: the hand is
-  dealt again with the same number), `new` (a match once one is over). The match is `game.newMatch(settings)` / `game.addHand(match,
-  scores)` if the game gives them, else `rules/match.js`'s, first to `rules.target`. Also `live`, `seatOf`, `waitingFor`,
-  `nextHandAt`, `nextNo`, `canDeal`, `waitingOnDealer`, `sanitize`.
+  scores, result, open }` (every shown card must open its commitment), `refuse`, `ready` (Next hand), `void` (the dealing page went
+  quiet: the hand is dealt again with the same number), `new` (a match once one is over). The match is `game.newMatch(settings)` /
+  `game.addHand(match, scores, result)` if the game gives them (`result`: the game's own record of the hand, `ROOM.result`), else
+  `rules/match.js`'s, first to `rules.target`. An open phase (a ruling with `open`: Shengji's deal) takes a move from any seat's owner,
+  and from the dealing page for a robot's seat or the table's own (seat -1); the deal's ruling's server time is the hand's `dealTs`.
+  Also `live`, `seatOf`, `waitingFor`, `nextHandAt`, `nextNo`, `canDeal`, `waitingOnDealer`, `sanitize`.
 - `commit.js`, `seal.js` (from poker): a salted SHA-256 commitment per deck place, checked as each card is shown; each page's P-256 key
   as a player value, and AES-GCM sealing of what each page may see.
 - `alias.js`, `mask.js`, `diff.js` (pure): each page holds a masked state, the full state's shape with every card it can't see replaced
@@ -288,7 +290,8 @@ then has Play with friends, and the pause screen in a room has the room's items.
   `list`, `take` → the swaps since the last update); `startViews`, `maskUpdate` → { swaps, events, ops, hash }, `applyUpdate(game,
   last, update)` (null if it doesn't hash as the dealing page's); `diff`, `patch`, `hashOf`.
 - `referee.js` (pure): the dealing page's hand: `Referee.deal(game, { options, dealer, rng, no })` shuffles and commits, `first()` and
-  `rule(move)` give each ruling's public part and one update per viewer (each names its hand `no`, deal `c`, ruling `k` and viewer
+  `rule(move, { ts, start })` (the move's server time and the deal's, for a game whose rules run on the room's clock) give each ruling's
+  public part and one update per viewer (each names its hand `no`, deal `c`, ruling `k` and viewer
   `v`), `whole(v)`, `view(seat)` (a robot's), `toJSON()` / `Referee.from()` (kept in sessionStorage, so a reloaded dealing page carries on).
 - `status.js` (pure): `statusLine(x) → { text, key }`: what the table waits for.
 - `room-page.js`: `RoomPage`, the controller `app.play` runs in a room. Every page applies the log, draws its own masked state through
@@ -312,12 +315,24 @@ export const ROOM = {
   hidden(state, v),              // the cards viewer v can't see at the deal, in the deal's order
   see(event, v, aliases),        // aliases.reveal(v, card) for what the event shows v; aliases.hide(v, cards) for cards put face down again
   mask(state, v, aliases),       // the state as v's page holds it (aliases.list / aliases.of for what it can't see)
-  maskEvent(event, v, aliases)   // the event as v's page is told it
+  maskEvent(event, v, aliases),  // the event as v's page is told it
+  // optional:
+  newMatch(settings), addHand(match, scores, result),   // the room's match, when it isn't points to a target (levels, rubbers)
+  result(state),                 // the hand's own record for addHand (Bridge's contract and tricks)
+  valid(state, move),            // whether the rules take a robot's move, when legal() lists a spread of moves, not every one
+  open(state), openMove(full, { now, start, robots, persona }), tableMoves(state)
+                                 // an open phase (anyone may move; apply gets { ts, start }); the table's or a robot's move when due,
+                                 // on the dealing page; the table's moves, for the property tests (Shengji's deal)
 };
-export const options = (settings) => ({ ... });   // the game's options for a room's settings
+export const options = (settings, match) => ({ ... });   // the game's options for a room's settings (and the match: the level, the vulnerability)
 export async function controller(app, page) {}    // the game's controller in room mode (room-page.js lists what it gives)
 export const verb = 'play';                       // optional: "Ada to play"
+export const openText = '…';                      // optional: the status line in an open phase
 ```
+
+The controller's optional room hooks beyond the required ones: `seatNames({ names, colors, hand })` (someone sat down or left; without
+it the page sets the plates and the controller's `names`/`colors` arrays), `resultCard(…)`, `roomSheet({ match, names })` (a score sheet
+for a match that isn't points), `matchCard({ match, names, me })` (a team's win), `drawnProblems()`.
 
 `tests/room-props.mjs`'s `roomProperties(ROOM, { hands, options, seed })` checks a game's room.js over many random hands: nothing
 leaks (renaming what a viewer can't tell apart changes nothing it's sent; what everyone is shown lies face up; what a seat is shown
@@ -408,7 +423,8 @@ builds the one-file download into `dist/<id>.html`.
 Run from a game's folder through its `package.json` scripts: `check-budget` (260 KB gzip before play), `check-dist` (the single file,
 the version, no outside requests, the links), `predeploy`, `perf`, `loadtime`, and `play/`: `run` (`npm run play -- <strategy> <level>
 <hands> [profile]`), `lessons`, `viewports`, `look`, `reel`, `mp` (`npm run mp -- [handsA] [handsB]`: two rooms on a local p3p2 server
-in Docker, `p3p2/p3p2:0.2.0`, played through the interface with the game's Solid strategy; for a race game, `npm run mp -- [races]`:
+in Docker, `p3p2/p3p2:0.2.0`, played through the interface with the game's Solid strategy; privacy over every frame: no salt of a card
+never shown, and mid-hand no salt of a card not yet shown by the time its ruling's frame arrives; for a race game, `npm run mp -- [races]`:
 three racers, a reload, giving up and a forged result; see Rooms), and `tamper(op)` in the test hook (an op sent as this page). `play/lib.mjs` serves `dist/` as Cloudflare would and drives Chrome;
 recordings go to the main checkout's `recordings/<id>/` (git ignores it). From the root: `npm run dev -- <id>`, `npm run build`
 (every game), `npm test`, `npm run deploy` (every game with a `wrangler.jsonc`; `-- --dry-run` to check).

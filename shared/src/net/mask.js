@@ -11,6 +11,12 @@
 //   hidden(state, v) → the cards viewer v can't see at the deal, in the deal's order
 //   see(event, v, aliases) → what the event shows to v (aliases.reveal) or puts back face down (aliases.hide)
 //   mask(state, v, aliases) → the state as v's page holds it    maskEvent(event, v, aliases) → the event as v's page is told it
+// and optionally:
+//   result(state) → the hand's own record for the match (addHand(match, scores, result)): bridge's contract and tricks
+//   open(state) → an open phase (Shengji's deal): any seat may move, not only the turn's, and apply(state, move, rng, { ts, start })
+//     gets each move's server time and the deal's; openMove(full, { now, start, robots, persona }) → the table's own move (seat -1)
+//     or a robot seat's when one is due, on the dealing page; tableMoves(state) → the table's moves, for the property tests
+//   valid(state, move) → whether the rules take a robot's move, for a game whose legal() lists a spread of moves, not every one
 //
 // Crazy Eights' room.js is the example. The property tests (tests/room-props.mjs) check every game's: nothing leaks, and your choices
 // on your page are the choices the dealing page accepts.

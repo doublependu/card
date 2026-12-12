@@ -98,7 +98,7 @@ async function profile(who, { phone = false, room = { seconds: 20, robots: true,
     localStorage.setItem(`${id}-settings`, JSON.stringify({ sound: false, shuffle: 'quick', speed: 'fast', hints: false, room }));
   }, { id: GAME.id, room });
   await context.addInitScript(HIDE_SCRIPT);
-  return { who, context, page: null, frames: [], errors: [], here: true, seat: null, rec: { received: [], mine: [], dealt: [], secret: [], bad: [] } };
+  return { who, context, page: null, frames: [], errors: [], here: true, seat: null, rec: { received: [], mine: [], dealt: [], secret: [], hiddenAt: [], bad: [] } };
 }
 
 async function openPage(p, invite) {
@@ -138,15 +138,19 @@ async function collect(p) {
   if (!p.page || p.page.isClosed()) return;
   const x = await p.page.evaluate(() => window.__game.net()).catch(() => null);
   if (!x) return;
-  for (const k of ['received', 'mine', 'dealt', 'secret', 'bad']) p.rec[k].push(...x[k]);
+  for (const k of ['received', 'mine', 'dealt', 'secret', 'hiddenAt', 'bad']) p.rec[k].push(...(x[k] ?? []));
 }
 
-/** Your turn, as the game's play script takes it, through the interface */
+/** The play scripts' lib, for a page in a room: the game's own view is one level down (the room page's visible() holds it) */
+const unwrap = (x) => (x?.game?.mode === 'room' ? { ...x, game: x.game.game } : x);
+const inRoom = { ...lib, state: async (g) => unwrap(await lib.state(g)), until: async (g, fn, o) => unwrap(await lib.until(g, (x) => fn(unwrap(x)), o)) };
+
+/** Your turn, as the game's play script takes it, through the interface (its lib reads the game's own view, as offline) */
 async function takeTurn(p, s) {
   const g = s.game?.game;
   if (!s.game.asking || !g?.myTurn || !g.legal?.length) return;
   const view = { ...s, game: g };
-  await STRATEGIES.solid({ page: p.page }, view, rng, lib).catch(() => {});
+  await STRATEGIES.solid({ page: p.page }, view, rng, inRoom).catch(() => {});
 }
 
 /**
@@ -159,31 +163,61 @@ async function play(label, all, players, hands, script) {
   let lastNo = 0;
   const ends = {};
   const started = Date.now();
+  // Hands count on across matches: a match that ends (Guandan's side past A) is followed by New match, whose hands count from 1 again
+  const finals = {};
+  const cumOf = (g, no) => {
+    let b = 0;
+    for (let m = 1; m < (g.matches ?? 1); m++) b += finals[m] ?? 0;
+    return b + no;
+  };
+  // A hand whose rulings stop for STALL_MS: what each page shows, once (for the report: why a hand is slow)
+  const STALL_MS = 20000;
+  let mark = { key: '', at: Date.now(), logged: false };
   while (lastNo < hands && Date.now() - started < hands * HAND_MS) {
     const states = new Map();
     for (const p of all) states.set(p, await st(p));
     const now = Date.now();
+    const lead = [...states.values()].map((x) => x?.game?.hand).find((h) => h && !h.over && !h.voided);
+    const key = lead ? `${lead.no}:${lead.k}:${lead.pending ? 'p' : ''}` : '';
+    if (key !== mark.key) mark = { key, at: now, logged: false };
+    else if (key && !mark.logged && now - mark.at > STALL_MS) {
+      mark.logged = true;
+      const pages = all.filter((p) => p.here).map((p) => {
+        const s = states.get(p), g = s?.game;
+        return { who: p.who, hidden: !!p.hidden, me: g?.me, view: g?.view ? `${g.view.no}:${g.view.k}` : null, asking: g?.asking, queued: g?.queued, catching: g?.catching,
+          dealing: g?.dealing, myTurn: !!g?.game?.myTurn, legal: g?.game?.legal?.length ?? null, actionBar: s?.actionBar ?? null, status: s?.statusLine ?? null };
+      });
+      const stall = { hand: lead.no, k: lead.k, turn: lead.turn, pending: !!lead.pending, open: !!lead.open, s: Math.round((now - mark.at) / 1000), pages };
+      (r.stalls ??= []).push(stall);
+      log(`${label}: hand ${lead.no} has stood at ruling ${lead.k} for ${stall.s} s (turn ${lead.turn}${lead.pending ? ', a move pending' : ''})`);
+      for (const x of pages) log(`   ${x.who}: ${JSON.stringify(x)}`);
+    }
     for (const p of all) {
       const s = states.get(p);
       const g = s?.game;
       if (!g || !p.here || p.hidden) continue;
       const h = g.hand;
-      if (h && h.no > lastNo && !h.voided) {
-        lastNo = h.no;
+      const m = g.matches ?? 1;
+      if (h) finals[m] = Math.max(finals[m] ?? 0, h.no);
+      const no = h ? cumOf(g, h.no) : 0;
+      if (h && no > lastNo && !h.voided) {
+        lastNo = no;
         r.hands = lastNo;
-        if (h.no % 5 === 0) log(label, 'hand', h.no);
-        const e = ends[h.no - 1];
-        if (e?.lastPress && !e.timed) {
+        if (m > 1 && h.no === 1) { r.matches = m; report.events.push({ room: label, at: no, what: `match ${m}` }); }
+        log(label, 'hand', no, m > 1 ? `(match ${m}, its hand ${h.no})` : '');
+        const e = ends[no - 1];
+        // (Not after a match's end: the match's card and New match come between)
+        if (e?.lastPress && !e.timed && !(m > 1 && h.no === 1)) {
           e.timed = true;
           const seen = [...states.values()].map((x) => x?.game?.startedAt).filter((x) => x?.no === h.no).map((x) => x.at);
           const ms = (seen.length ? Math.min(...seen) : now) - e.lastPress;
           r.nextHand.push(ms);
-          if (ms > NEXT_MS + POLL_SLACK) problem(`${label}: hand ${h.no} started ${ms} ms after the last Next hand`);
+          if (ms > NEXT_MS + POLL_SLACK) problem(`${label}: hand ${no} started ${ms} ms after the last Next hand`);
         }
       }
-      if (h && g.dealing) r.dealers[h.no] = p.who;
+      if (h && g.dealing) r.dealers[no] = p.who;
       // Hands that ended at the deal (Blackjack: the dealer's blackjack): the deal's ruling was the last
-      if (h && h.over && h.k === 1 && !h.voided && !(r.endedAtDeal ??= []).includes(h.no)) r.endedAtDeal.push(h.no);
+      if (h && h.over && h.k === 1 && !h.voided && !(r.endedAtDeal ??= []).includes(no)) r.endedAtDeal.push(no);
       if (!s.statusLine && !(s.actionBar === 'turn' && s.viewport.h > s.viewport.w)) problem(`${label}: ${p.who}'s page has no status line (${h ? `hand ${h.no}, k ${h.k}` : 'between hands'})`);
       if (h && !h.over && !h.voided && h.turn >= 0 && g.view?.k === h.k && !g.catching && !g.queued && s.statusLine) {
         r.statusChecks++;
@@ -197,7 +231,7 @@ async function play(label, all, players, hands, script) {
       if (!players.includes(p)) continue;
       // After a hand: the result card's Next hand
       if (h?.over && s.result) {
-        const e = (ends[h.no] ??= { presses: {}, lastPress: 0 });
+        const e = (ends[no] ??= { presses: {}, lastPress: 0 });
         const at = await p.page.evaluate(() => { const b = document.querySelector('.result-card [data-next]'); if (!b) return 0; b.click(); return Date.now(); }).catch(() => 0);
         if (at) { e.presses[p.who] = at; e.lastPress = Math.max(e.lastPress, at); }
       } else if (h && !h.over) await takeTurn(p, s);
@@ -210,7 +244,8 @@ async function play(label, all, players, hands, script) {
       if (!p.shots.end && h.no >= 2 && h.over && s.result) { p.shots.end = true; await screenshot({ page: p.page }, `${dir}/${label}-end-${p.who}.png`); }
     }
     for (const p of all) if (p.here && !p.hidden) await collect(p);
-    await script({ states, lastNo });
+    // (noOf: a page's hand as the room counts them, across matches)
+    await script({ states, lastNo, noOf: (g) => (g?.hand ? cumOf(g, g.hand.no) : 0) });
     await sleep(200);
   }
   log(label, 'played to hand', lastNo);
@@ -256,9 +291,27 @@ async function finalChecks(label, all) {
   let leaks = 0;
   for (const p of all) for (const salt of secret) if (p.frames.some((f) => f.includes(salt))) { leaks++; problem(`${label}: ${p.who} received the salt of a card nobody was shown`); break; }
   const shownSalts = all.flatMap((p) => p.frames).join('\n').match(/"shown":\[\[\d+,\d+,"[0-9a-f]{32}"/g) ?? [];
+  // Mid-hand: a card still hidden at a ruling (no ruling of its hand had shown it): no page may have its salt by the time it has that
+  // ruling (in any frame up to the one holding the ruling). Games that show every card in the end (bridge, every hand turned up) rely on
+  // this; the check above sees only the cards never shown.
+  const hiddenAt = all.flatMap((p) => p.rec.hiddenAt);
+  let midChecks = 0;
+  for (const p of all) {
+    for (const x of hiddenAt) {
+      // The frame bringing that ruling (the op's keys in any order); one bringing several (a snapshot on joining) may hold later rulings
+      // that show the card, so it's skipped
+      const no = new RegExp(`"no":${x.no}[,}]`), k = new RegExp(`"k":${x.k}[,}]`);
+      const at = p.frames.findIndex((f) => f.includes('"t":"rule"') && no.test(f) && k.test(f));
+      if (at < 0 || (p.frames[at].match(/"t":"rule"/g) ?? []).length > 1) continue;
+      midChecks++;
+      const early = p.frames.slice(0, at + 1).findIndex((f) => x.salts.some((salt) => f.includes(salt)));
+      if (early >= 0) { problem(`${label}: ${p.who} had the salt of a card still hidden at hand ${x.no}, ruling ${x.k}`); break; }
+    }
+  }
   room.secretSalts = secret.length;
+  room.midHandChecks = midChecks;
   room.shownSalts = shownSalts.length;
-  if (!secret.length) problem(`${label}: no secret salts were recorded, so the privacy check can't see anything`);
+  if (!secret.length && !midChecks) problem(`${label}: no secret salts were recorded, so the privacy check can't see anything`);
   if (!shownSalts.length) problem(`${label}: no shown card's salt was found in any frame, so the privacy check may not be reading them`);
   room.frames = Object.fromEntries(all.map((p) => [p.who, p.frames.length]));
   room.errors = Object.fromEntries(all.map((p) => [p.who, p.errors.slice(0, 5)]));
@@ -282,7 +335,7 @@ async function roomA(invite) {
   await ada.page.locator('[data-act="go"]').click({ timeout: 5000 });
   log('A: dealing from Ada’s page');
   let hidden = null, dealAsked = null, closed = null, back = false, reloaded = false;
-  await play('A', players, players, HANDS_A, async ({ states, lastNo }) => {
+  await play('A', players, players, HANDS_A, async ({ states, lastNo, noOf }) => {
     const gOf = (p) => states.get(p)?.game;
     // Cy's page in the background for two hands
     if (!hidden && lastNo >= 3) {
@@ -321,12 +374,12 @@ async function roomA(invite) {
     // Once Bo's page has dealt a hand, it closes in the middle of the next one it deals: that hand is cancelled and dealt again
     if (dealAsked && !closed) {
       const g = gOf(bo), bh = g?.hand;
-      if (bh && g.dealing && bh.no > dealAsked.at) {
-        report.rooms.A.boDealt ??= bh.no;
-        if (bh.no > report.rooms.A.boDealt && bh.k >= 2) {
-          closed = { at: bh.no, t: Date.now() };
-          log('A: closing Bo’s page in the middle of hand', bh.no);
-          report.events.push({ room: 'A', at: bh.no, what: 'Bo’s page closed mid-hand' });
+      if (bh && g.dealing && noOf(g) > dealAsked.at) {
+        report.rooms.A.boDealt ??= noOf(g);
+        if (noOf(g) > report.rooms.A.boDealt && bh.k >= 2) {
+          closed = { at: noOf(g), t: Date.now() };
+          log('A: closing Bo’s page in the middle of hand', closed.at);
+          report.events.push({ room: 'A', at: closed.at, what: 'Bo’s page closed mid-hand' });
           bo.here = false;
           await collect(bo);
           await bo.page.close();
@@ -335,16 +388,16 @@ async function roomA(invite) {
     }
     if (closed && !back) {
       const g = gOf(ada), ah = g?.hand;
-      if (ah && ah.no === closed.at && !ah.voided && g.dealing && ah.k >= 1) {
-        report.rooms.A.dealtAgain = { no: ah.no, s: Math.round((Date.now() - closed.t) / 1000) };
-        log('A: hand', ah.no, 'dealt again from Ada’s page; Bo comes back');
+      if (ah && noOf(g) === closed.at && !ah.voided && g.dealing && ah.k >= 1) {
+        report.rooms.A.dealtAgain = { no: closed.at, s: Math.round((Date.now() - closed.t) / 1000) };
+        log('A: hand', closed.at, 'dealt again from Ada’s page; Bo comes back');
         back = true;
         await openPage(bo, invite);
         bo.here = true;
         await sleep(1500);
         bo.seat = (await st(bo))?.game?.me ?? bo.seat;
         if (bo.seat < 0) await sitDown(bo);
-      } else if (ah && ah.no > closed.at) {
+      } else if (ah && noOf(g) > closed.at) {
         problem(`A: hand ${closed.at} wasn’t dealt again after Bo’s page closed`);
         back = true;
         await openPage(bo, invite);
@@ -431,10 +484,6 @@ async function roomB(invite) {
   await finalChecks('B', all);
   for (const p of all) await p.context.close();
 }
-
-/** The play scripts' lib, for a page in a room: the game's own view is one level down (the room page's visible() holds it) */
-const unwrap = (x) => (x?.game?.mode === 'room' ? { ...x, game: x.game.game } : x);
-const inRoom = { ...lib, state: async (g) => unwrap(await lib.state(g)), until: async (g, fn, o) => unwrap(await lib.until(g, (x) => fn(unwrap(x)), o)) };
 
 /**
  * A race room (a patience game): four pages, three racers starting at different times, a reload mid-race, a racer who gives up, and a

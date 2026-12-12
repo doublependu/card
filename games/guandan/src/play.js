@@ -2,11 +2,12 @@
 // (robots in their worker, you through your hand and the action bar), and what the table shows: each player's last play in front of
 // them, the play to beat raised and lit, the round swept to the middle when everyone passes, the wild hearts' gold badge, the score
 // badge with both teams' levels, and the level shown large as each hand starts. Lessons run the same controller with a stacked deck and
-// scripted robots.
+// scripted robots. In a room (shared/src/net/room-page.js) the same drawing runs from this page's masked state: `me` is your seat there
+// (0 offline), your partner sits opposite, and the match is the room's.
 
 import { Controller, Stopped } from '@card/shared/game/controller.js';
 import { createRobotHost } from '@card/shared/bots/host.js';
-import { seatRobots, ROBOTS, YOU, COACH } from '@card/shared/bots/robots.js';
+import { seatRobots, ROBOTS, YOU, COACH, DIFFICULTIES } from '@card/shared/bots/robots.js';
 import { cryptoRng, seededRng } from '@card/shared/rules/deck.js';
 import { cardText, cardsText, faceOf, isJoker, suitOf, HEARTS, RANKS } from '@card/shared/cards/ids.js';
 import { loadSettings, saveSettings, ruleSettings, bumpStats, saveMatch } from '@card/shared/save.js';
@@ -17,7 +18,7 @@ import { faceUp, faceDown, MARK } from '@card/shared/cards/deck-view.js';
 import { sameCards } from '@card/shared/rules/combos.js';
 import { Vector3 } from 'three';
 import {
-  ALL, create, apply, view, legal, describe, readSelection, sortCards, sortKey, levelKey, isWild, levelText, partnerOf, teamOf,
+  ALL, create, apply, view, legal, legalFromView, describe, readSelection, sortCards, sortKey, levelKey, isWild, levelText, partnerOf, teamOf,
   tributeOptions, returnOptions, KIND_WORDS
 } from './rules/guandan.js';
 import { newMatch, addResult, handLevel, finishText, ACE_LEVEL } from './rules/levels.js';
@@ -85,8 +86,15 @@ export class GuandanGame extends Controller {
     this.rng = this.seed ? seededRng(`guandan-${this.seed}`) : cryptoRng();
     const ids = options.robots;
     this.robots = ids?.length === 3 ? [YOU, ...ids.map((id) => ROBOTS.find((r) => r.id === id) ?? ROBOTS[0])] : seatRobots(4, this.seed ? seededRng(`seats-${this.seed}`) : null);
+    // Your seat, and each seat's name and colour (offline: you at 0, your partner at 2, the robots round the table)
+    this.me = 0;
     this.names = this.robots.map((r, s) => (s === 0 ? 'You' : r.name));
-    this.match = options.match ?? newMatch(this.options);
+    this.colors = this.robots.map((r) => r.look.body);
+    this.cancelled = false;
+    // In a room the match (levels, declarers, tribute) is the room's, as its log builds it
+    this.page = options.page ?? null;
+    if (this.page) Object.defineProperty(this, 'match', { get: () => this.page.net.match });
+    else this.match = options.match ?? newMatch(this.options);
     this.host = createRobotHost({ decide: (v, ctx) => this.bots?.decide(v, ctx) ?? null, seeded: !!this.seed, worker: () => new Worker(new URL('./bots/worker.js', import.meta.url), { type: 'module' }) });
     // The robots' code (Pip's hints, Group, the robots on the main thread) loads after the menu
     this.bots = null;
@@ -209,26 +217,11 @@ export class GuandanGame extends Controller {
     this.updateBadge();
     await t.shuffle(ALL, this.rng);
     this.check();
-    // The two wild hearts wear the gold badge (it shows only on a card face up)
-    for (const c of ALL) t.deck.set(c, { mark: isWild(c, level) ? MARK.wild : 0 });
+    this.markWilds(level);
     await this.dealAnimation(state);
     this.check();
     this.updatePlates();
-    await this.showLevel(level);
-    this.check();
-    if (state.turnUp !== null) {
-      const who = state.hands.findIndex((x) => x.includes(state.turnUp));
-      if (who === 0) t.hand.setGlow([state.turnUp]);
-      toast(`${who === 0 ? 'You' : this.names[who]} got the card turned up in the deal (${cardText(state.turnUp)}), so ${who === 0 ? 'you lead' : `${this.names[who]} leads`}.`, 3);
-      await this.wait(1.2);
-      t.hand.setGlow([]);
-    }
-    if (state.tribute?.anti) {
-      const who = state.tribute.payers.map((s) => this.names[s]).join(' and ');
-      toast(`No tribute: ${who} ${state.tribute.payers.length > 1 || state.tribute.payers[0] === 0 ? 'hold' : 'holds'} both red jokers.`, 3.2);
-      for (const s of state.tribute.payers) t.plates.set(s, { note: 'Both red jokers!' });
-      await this.wait(1.4);
-    }
+    await this.afterDeal(state);
     let s = state;
     if (s.phase === 'tribute') s = await this.tributePhase(s);
     this.phase = 'play';
@@ -238,7 +231,7 @@ export class GuandanGame extends Controller {
       await this.gate();
       const seat = s.turn;
       t.plates.setActing(seat);
-      const move = seat === 0 ? await this.humanMove(s) : await this.robotMove(seat, s);
+      const move = seat === this.me ? await this.humanMove(s) : await this.robotMove(seat, s);
       this.check();
       let res = apply(s, move);
       if (res.error) {
@@ -255,6 +248,43 @@ export class GuandanGame extends Controller {
     t.plates.setActing(-1);
     this.phase = 'result';
     return s;
+  }
+
+  /** The two wild hearts wear the gold badge (it shows only on a card face up) */
+  markWilds(level) {
+    for (const c of ALL) this.table.deck.set(c, { mark: isWild(c, level) ? MARK.wild : 0 });
+  }
+
+  /** After the deal: the level, large; then who got the turned-up card (the first hand), or the red jokers that cancel the tribute */
+  async afterDeal(state) {
+    const t = this.table;
+    const me = t.handSeat;
+    await this.showLevel(state.level);
+    this.check();
+    if (state.turnUp !== null && state.turnUp !== undefined) {
+      const who = state.hands.findIndex((x) => x.includes(state.turnUp));
+      if (who === me) t.hand.setGlow([state.turnUp]);
+      toast(`${who === me ? 'You' : this.names[who]} got the card turned up in the deal (${cardText(state.turnUp)}), so ${who === me ? 'you lead' : `${this.names[who]} leads`}.`, 3);
+      await this.wait(1.2);
+      t.hand.setGlow([]);
+    }
+    if (state.tribute?.anti) {
+      const who = state.tribute.payers.map((s) => (s === me ? 'you' : this.names[s])).join(' and ').replace(/^y/, 'Y');
+      toast(`No tribute: ${who} ${state.tribute.payers.length > 1 || state.tribute.payers[0] === me ? 'hold' : 'holds'} both red jokers.`, 3.2);
+      for (const s of state.tribute.payers) t.plates.set(s, { note: 'Both red jokers!' });
+      await this.wait(1.4);
+    }
+  }
+
+  /** The names in a sentence: 'You' for your own seat */
+  shown() {
+    const me = this.table.handSeat;
+    return this.names.map((x, s) => (s === me ? 'You' : x));
+  }
+
+  /** Your team (0 offline; in a room your seat's, or 0 for a page watching) */
+  myTeam() {
+    return this.me >= 0 ? teamOf(this.me) : 0;
   }
 
   /** The deal: round the table from the dealer's right, 27 each */
@@ -278,7 +308,7 @@ export class GuandanGame extends Controller {
   /** The level, large, as the hand starts */
   async showLevel(level) {
     const decl = this.match.declarers;
-    const whose = decl === null ? 'Both teams start here' : decl === 0 ? 'Your team’s level' : `${this.names[1]} and ${this.names[3]}’s level`;
+    const whose = decl === null ? 'Both teams start here' : decl === this.myTeam() && this.me >= 0 ? 'Your team’s level' : `${this.names[decl]} and ${this.names[decl + 2]}’s level`;
     this.banner.replaceChildren(h('b', {}, `Level ${levelText(level)}`), h('span', {}, whose), h('span', { class: 'wild' }, `Both ${levelText(level)}♥ are wild`));
     this.banner.hidden = false;
     this.banner.classList.remove('fade');
@@ -311,22 +341,13 @@ export class GuandanGame extends Controller {
   async tributePhase(state) {
     const t = this.table;
     this.phase = 'tribute';
-    const tr = state.tribute;
-    const n = this.names;
-    const who = (s) => (s === 0 ? 'you' : n[s]);
-    const lines = h('div', { class: 'lines' });
-    const head = tr.kind === 'double'
-      ? `${n[tr.payers[0]]} and ${who(tr.payers[1])} pay tribute: each gives their highest card, the higher to ${who(tr.receivers[0])}, the other to ${who(tr.receivers[1])}.`
-      : `${n[tr.payers[0]]} finished last and ${tr.payers[0] === 0 ? 'give' : 'gives'} ${tr.payers[0] === 0 ? 'your' : 'their'} highest card to ${who(tr.receivers[0])}.`;
-    this.tributeBox.replaceChildren(h('h3', {}, 'Tribute'), h('p', {}, head), lines);
-    this.tributeBox.hidden = false;
-    this.placeBadge();
+    const lines = this.openTribute(state);
     let s = state;
     while (s.phase === 'tribute') {
       await this.gate();
       const seat = s.turn;
       t.plates.setActing(seat);
-      const move = seat === 0 ? await this.humanTribute(s) : await this.robotMove(seat, s);
+      const move = seat === this.me ? await this.humanTribute(s) : await this.robotMove(seat, s);
       this.check();
       let res = apply(s, move);
       if (res.error) { console.warn('refused', move, res.error); res = apply(s, legal(s, seat)[0]); }
@@ -343,6 +364,29 @@ export class GuandanGame extends Controller {
     return s;
   }
 
+  /** The tribute panel: who pays whom, and a line for each card that crosses (`lines`, returned) */
+  openTribute(state) {
+    const tr = state.tribute;
+    const me = this.table.handSeat;
+    const n = this.names;
+    const who = (s) => (s === me ? 'you' : n[s]);
+    const lines = h('div', { class: 'lines' });
+    const head = tr.kind === 'double'
+      ? `${who(tr.payers[0]).replace(/^y/, 'Y')} and ${who(tr.payers[1])} pay tribute: each gives their highest card, the higher to ${who(tr.receivers[0])}, the other to ${who(tr.receivers[1])}.`
+      : `${who(tr.payers[0]).replace(/^y/, 'Y')} finished last and ${tr.payers[0] === me ? 'give' : 'gives'} ${tr.payers[0] === me ? 'your' : 'their'} highest card to ${who(tr.receivers[0])}.`;
+    this.tributeBox.replaceChildren(h('h3', {}, 'Tribute'), h('p', {}, head), lines);
+    this.tributeBox.hidden = false;
+    this.placeBadge();
+    this.tributeLines = lines;
+    return lines;
+  }
+
+  closeTribute() {
+    this.tributeBox.hidden = true;
+    this.tributeLines = null;
+    this.placeBadge();
+  }
+
   /** Where a tribute card lies face up for all to see: in front of the seat that gave it */
   tributePose(seat, k = 0, count = 1) {
     return this.table.playPose(seat, k, count, { gap: CARD_W * 1.1 });
@@ -350,38 +394,39 @@ export class GuandanGame extends Controller {
 
   async presentTribute(events, state, lines) {
     const t = this.table;
-    const n = this.names;
+    const me = t.handSeat;
+    const n = this.shown();
     for (const e of events) {
       if (e.type === 'tribute') {
         await t.play(e.seat, [e.card], [this.tributePose(e.seat)], { duration: this.fast ? 0.05 : 0.4 });
         this.tributeShown.add(e.card);
-        t.plates.set(e.seat, { note: `Tribute ${cardText(e.card)}`, count: e.seat === 0 ? null : state.hands[e.seat].length });
-        announce(`${n[e.seat]} ${e.seat === 0 ? 'give' : 'gives'} ${cardName(e.card)} as tribute`);
+        t.plates.set(e.seat, { note: `Tribute ${cardText(e.card)}`, count: e.seat === me ? null : state.hands[e.seat].length });
+        announce(`${n[e.seat]} ${e.seat === me ? 'give' : 'gives'} ${cardName(e.card)} as tribute`);
         await this.wait(0.5);
       } else if (e.type === 'assign') {
         for (const g of e.given) {
-          lines.append(h('p', { class: 'ex' }, exchangeText(g, n)));
-          if (g.to !== 0) t.setFace(g.card, g.card % 54);
+          lines?.append(h('p', { class: 'ex' }, exchangeText(g, n)));
+          if (g.to !== me) t.setFace(g.card, g.card % 54);
           this.tributeShown.delete(g.card);
           await t.give(g.to, [g.card]);
-          if (g.to !== 0) t.setFace(g.card, null);
-          t.plates.set(g.to, { count: g.to === 0 ? null : state.hands[g.to].length });
+          if (g.to !== me) t.setFace(g.card, null);
+          t.plates.set(g.to, { count: g.to === me ? null : state.hands[g.to].length });
         }
         if (this.grouped) this.regroup();
         await this.wait(0.3);
       } else if (e.type === 'return') {
-        lines.append(h('p', { class: 'ex' }, exchangeText({ from: e.seat, to: e.to, card: e.card }, n)));
+        lines?.append(h('p', { class: 'ex' }, exchangeText({ from: e.seat, to: e.to, card: e.card }, n)));
         await t.play(e.seat, [e.card], [this.tributePose(e.seat)], { duration: this.fast ? 0.05 : 0.4 });
         this.tributeShown.add(e.card);
         t.plates.set(e.seat, { note: `Gives back ${cardText(e.card)}` });
-        announce(`${n[e.seat]} ${e.seat === 0 ? 'give' : 'gives'} back ${cardName(e.card)}`);
+        announce(`${n[e.seat]} ${e.seat === me ? 'give' : 'gives'} back ${cardName(e.card)}`);
         await this.wait(0.6);
         this.tributeShown.delete(e.card);
         await t.give(e.to, [e.card]);
-        if (e.to !== 0) t.setFace(e.card, null);
+        if (e.to !== me) t.setFace(e.card, null);
         this.updatePlates();
       } else if (e.type === 'lead') {
-        lines.append(h('p', { class: 'lead' }, `${n[e.seat]} ${e.seat === 0 ? 'lead' : 'leads'}.`));
+        lines?.append(h('p', { class: 'lead' }, `${n[e.seat]} ${e.seat === me ? 'lead' : 'leads'}.`));
       }
     }
   }
@@ -393,10 +438,12 @@ export class GuandanGame extends Controller {
     if (this.beforeHuman) await this.beforeHuman(state);
     this.check();
     const tr = state.tribute;
+    const me = this.me;
     const returning = tr.step === 'return';
-    const got = returning ? tr.given.find((g) => g.to === 0) : null;
+    const got = returning ? tr.given.find((g) => g.to === me) : null;
     for (;;) {
-      const options = returning ? returnOptions(state.hands[0], state.level, got.card, state.options.returnRule) : tributeOptions(state.hands[0], state.level);
+      if (this.cancelled) throw new Stopped();
+      const options = returning ? returnOptions(state.hands[me], state.level, got.card, state.options.returnRule) : tributeOptions(state.hands[me], state.level);
       const faces = new Set(options.map(faceOf));
       const ok = (c) => faces.has(faceOf(c));
       const info = returning
@@ -431,11 +478,11 @@ export class GuandanGame extends Controller {
           prev = next;
           refresh(next);
         };
-        hand.onDoubleTap = (c) => { if (ok(c)) { hand.select([c]); resolve({ type: returning ? 'return' : 'tribute', seat: 0, card: c }); } };
+        hand.onDoubleTap = (c) => { if (ok(c)) { hand.select([c]); resolve({ type: returning ? 'return' : 'tribute', seat: me, card: c }); } };
         hand.onEnter = null;
         this.app.actions.ask([{ id: 'give', label: returning ? 'Give back' : 'Give', kind: 'primary', key: 'Enter', disabled: true, sub: 'pick a card' }], { info }).then((id) => {
           const c = hand.selectedCards()[0];
-          if (id === 'give' && c !== undefined) resolve({ type: returning ? 'return' : 'tribute', seat: 0, card: c });
+          if (id === 'give' && c !== undefined) resolve({ type: returning ? 'return' : 'tribute', seat: me, card: c });
         });
         if (!returning) { prev = [options[0]]; hand.select([options[0]]); refresh([options[0]]); } else if (hand.selected.size) hand.clearSelection(); else refresh([]);
       });
@@ -491,22 +538,25 @@ export class GuandanGame extends Controller {
     const hand = t.hand;
     if (this.beforeHuman) await this.beforeHuman(state);
     this.check();
+    const me = this.me;
+    const partner = partnerOf(me);
     for (;;) {
-      const moves = legal(state, 0);
+      if (this.cancelled) throw new Stopped();
+      const moves = legal(state, me);
       const plays = moves.filter((m) => m.type === 'play');
       const canPass = moves.some((m) => m.type === 'pass');
       const top = state.top;
-      const by = top ? (top.seat === 0 ? 'your' : top.seat === 2 ? `your partner ${this.names[2]}’s` : `${this.names[top.seat]}’s`) : '';
+      const by = top ? (top.seat === me ? 'your' : top.seat === partner ? `your partner ${this.names[partner]}’s` : `${this.names[top.seat]}’s`) : '';
       const what = top ? lowerFirst(describe(top.combo, state.level, top.cards)) : '';
       const base = !top ? (state.leads === 0 ? 'You lead: any play.' : 'Your lead: any play.')
-        : top.seat === 2 && plays.length ? `Your partner’s ${what} is winning: pass, or beat it.`
+        : top.seat === partner && plays.length ? `Your partner’s ${what} is winning: pass, or beat it.`
           : plays.length ? `Beat ${by} ${what}, or pass.` : `Nothing you hold beats ${by} ${what}: pass.`;
       this.ui = { state, moves, plays, base, hints: this.hintOrder(state, moves), hintAt: -1, hinted: null };
       this.refreshDim();
       hand.tapToPlay = false;
       hand.onTap = null;
       hand.setEnabled(true);
-      this.app.coach?.showHint(true);
+      if (this.hints !== false) this.app.coach?.showHint(true);
       const picked = await new Promise((resolve) => {
         this.resolveHuman = resolve;
         hand.onSelect = (cards) => this.updatePlay(cards);
@@ -524,8 +574,8 @@ export class GuandanGame extends Controller {
           { id: 'pass', label: 'Pass', kind: 'pass', key: 'p', disabled: !canPass, sub: canPass ? '' : 'you lead' },
           { id: 'play', label: 'Play', kind: 'primary', key: 'Enter', disabled: true, sub: 'pick cards' }
         ], { info: base }).then((id) => {
-          if (id === 'pass') resolve({ type: 'pass', seat: 0 });
-          else if (id === 'play') resolve({ type: 'play', seat: 0, cards: hand.selectedCards(), as: null });
+          if (id === 'pass') resolve({ type: 'pass', seat: me });
+          else if (id === 'play') resolve({ type: 'play', seat: me, cards: hand.selectedCards(), as: null });
         });
         if (hand.selected.size) hand.clearSelection(); else this.updatePlay([]);
       });
@@ -542,13 +592,14 @@ export class GuandanGame extends Controller {
       let move = picked;
       if (move.type === 'play' && !move.as) {
         // Which play the selection makes: the hint's, the only one, or the one you choose
-        const read = readSelection(state, 0, move.cards);
+        const read = readSelection(state, me, move.cards);
         if (!read.options.length) { toast(read.why ?? 'That isn’t a play.'); continue; }
         if (u?.hinted && sameCards(u.hinted.cards, move.cards)) move.as = u.hinted.as;
         else if (read.options.length === 1) move.as = read.options[0].id;
         else {
           const chosen = await this.choose(read.options, move.cards, state.level);
           this.check();
+          if (this.cancelled) throw new Stopped();
           if (!chosen) continue;
           move.as = chosen.id;
         }
@@ -588,7 +639,7 @@ export class GuandanGame extends Controller {
       return;
     }
     const level = u.state.level;
-    const read = readSelection(u.state, 0, cards);
+    const read = readSelection(u.state, this.me, cards);
     const hinted = u.hinted && sameCards(u.hinted.cards, cards) ? read.options.find((o) => o.id === u.hinted.as) : null;
     if (read.options.length) {
       const o = hinted ?? read.options[0];
@@ -610,7 +661,7 @@ export class GuandanGame extends Controller {
     const plays = moves.filter((m) => m.type === 'play');
     if (state.top || plays.length <= 1 || !this.bots) return plays;
     try {
-      const { scored } = this.bots.scoreMoves(view(state, 0), plays, { persona: COACH, names: this.names });
+      const { scored } = this.bots.scoreMoves(view(state, this.me), plays, { persona: COACH, names: this.names });
       const order = scored.filter((x) => x.move.type === 'play').sort((a, b) => b.score - a.score).map((x) => x.move);
       return [...order, ...plays.filter((m) => !order.includes(m))];
     } catch {
@@ -669,7 +720,21 @@ export class GuandanGame extends Controller {
 
   async present(events, state) {
     const t = this.table;
-    const n = this.names;
+    this.state = state;
+    const me = t.handSeat;
+    const n = this.shown();
+    // In a room the tribute's moves come here too: their own drawing, in the tribute panel
+    if (events.some((e) => ['tribute', 'assign', 'return', 'lead'].includes(e.type))) {
+      await this.presentTribute(events, state, this.tributeLines);
+      if (state.phase === 'play') {
+        this.phase = 'play';
+        await this.wait(0.8);
+        this.closeTribute();
+        t.plates.clearNotes();
+        t.plates.set(state.turn, { note: 'Leads' });
+      }
+      return;
+    }
     for (const e of events) {
       this.check();
       if (e.type === 'play') {
@@ -689,13 +754,13 @@ export class GuandanGame extends Controller {
         if (shape !== this.isPortrait()) t.move(e.cards, (k, cnt) => t.playPose(e.seat, k, cnt, { raise: RAISE, gap: GAP }), { duration: 0.2, lift: 0 });
         t.glow(e.cards, e.combo.bomb ? 0.55 : 0.32);
         const count = state.hands[e.seat].length;
-        t.plates.set(e.seat, { note: shortLabel(e.cards, e.combo, state.level), count: e.seat === 0 ? null : count });
-        if (e.seat === 0 && this.grouped) this.regroup();
-        announce(`${n[e.seat]} ${e.seat === 0 ? 'play' : 'plays'} ${lowerFirst(describe(e.combo, state.level, e.cards))}${e.seat !== 0 && count > 0 && count <= 4 ? `. ${n[e.seat]} has ${count} left` : ''}`);
+        t.plates.set(e.seat, { note: shortLabel(e.cards, e.combo, state.level), count: e.seat === me ? null : count });
+        if (e.seat === me && this.grouped) this.regroup();
+        announce(`${n[e.seat]} ${e.seat === me ? 'play' : 'plays'} ${lowerFirst(describe(e.combo, state.level, e.cards))}${e.seat !== me && count > 0 && count <= 4 ? `. ${n[e.seat]} has ${count} left` : ''}`);
         if (e.combo.bomb) { this.app.sound.play('snap'); if (!this.fast) toast(`${n[e.seat]}: ${lowerFirst(describe(e.combo, state.level, e.cards))}!`, 1.6); }
       } else if (e.type === 'pass') {
         t.plates.set(e.seat, { note: 'Pass' });
-        announce(`${n[e.seat]} ${e.seat === 0 ? 'pass' : 'passes'}`);
+        announce(`${n[e.seat]} ${e.seat === me ? 'pass' : 'passes'}`);
       } else if (e.type === 'round') {
         await this.wait(0.45);
         t.glow([]);
@@ -705,17 +770,18 @@ export class GuandanGame extends Controller {
         await this.sweep(cards);
         t.plates.clearNotes();
         t.plates.set(e.leader, { note: e.jiefeng ? 'Leads for partner' : 'Leads' });
-        if (e.jiefeng) toast(`${n[e.winner]} ${e.winner === 0 ? 'are' : 'is'} out and nobody beat it: the lead goes to ${e.winner === 0 ? 'your' : 'their'} partner, ${e.leader === 0 ? 'you' : n[e.leader]} (jiefeng).`, 3);
-        announce(`${n[e.winner]} ${e.winner === 0 ? 'win' : 'wins'} the round. ${n[e.leader]} ${e.leader === 0 ? 'lead' : 'leads'}`);
+        if (e.jiefeng) toast(`${n[e.winner]} ${e.winner === me ? 'are' : 'is'} out and nobody beat it: the lead goes to ${e.winner === me ? 'your' : 'their'} partner, ${e.leader === me ? 'you' : n[e.leader]} (jiefeng).`, 3);
+        announce(`${n[e.winner]} ${e.winner === me ? 'win' : 'wins'} the round. ${n[e.leader]} ${e.leader === me ? 'lead' : 'leads'}`);
       } else if (e.type === 'out') {
-        t.plates.set(e.seat, { winner: e.place === 1, out: e.place > 1, note: `${ordinal(e.place)} out!`, count: e.seat === 0 ? null : 0 });
-        if (!state.over) toast(`${n[e.seat]} ${e.seat === 0 ? 'are' : 'is'} out ${ordinal(e.place)}!`, 1.8);
+        t.plates.set(e.seat, { winner: e.place === 1, out: e.place > 1, note: `${ordinal(e.place)} out!`, count: e.seat === me ? null : 0 });
+        if (!state.over) toast(`${n[e.seat]} ${e.seat === me ? 'are' : 'is'} out ${ordinal(e.place)}!`, 1.8);
       } else if (e.type === 'over') {
-        const ours = e.result.team === 0;
-        this.app.sound.play(ours ? 'win' : 'lose');
+        const ours = e.result.team === this.myTeam();
+        this.app.sound.play(me < 0 ? 'play' : ours ? 'win' : 'lose');
         t.glow([]);
         // The cards still held turn up where they sit
-        for (let s = 1; s < 4; s++) {
+        for (let s = 0; s < 4; s++) {
+          if (s === me) continue;
           const cards = sortCards(state.hands[s], state.level);
           if (!cards.length) continue;
           t.fans.set(s, cards);
@@ -732,21 +798,29 @@ export class GuandanGame extends Controller {
   updatePlates() {
     const s = this.state;
     if (!s) return;
-    for (let seat = 0; seat < 4; seat++) this.table.plates.set(seat, { count: seat === 0 ? null : s.hands[seat].length });
+    for (let seat = 0; seat < 4; seat++) this.table.plates.set(seat, { count: seat === this.table.handSeat ? null : s.hands[seat].length });
   }
 
   // --- the score badge ---
 
+  /** A team's name on the badge: Us and Them, or (a page watching a room) its two players */
+  teamLabel(team) {
+    if (this.me >= 0) return team === this.myTeam() ? 'Us' : 'Them';
+    const short = (x) => (x.length > 6 ? `${x.slice(0, 5)}…` : x);
+    return `${short(this.names[team])}·${short(this.names[team + 2])}`;
+  }
+
   updateBadge() {
     const m = this.match;
+    const ours = this.myTeam();
     const chip = (team) => {
       const decl = m.declarers === team;
       const tries = m.failures[team] && m.levels[team] === ACE_LEVEL ? ` · try ${m.failures[team] + 1}/3` : '';
-      return h('span', { class: `team${decl ? ' decl' : ''}${team === 0 ? ' us' : ''}`, title: decl ? 'Declarers: this hand is played at their level' : '' },
-        h('small', {}, team === 0 ? 'Us' : 'Them'), h('b', {}, levelText(m.levels[team])), tries ? h('small', {}, tries) : null);
+      return h('span', { class: `team${decl ? ' decl' : ''}${team === ours && this.me >= 0 ? ' us' : ''}`, title: decl ? 'Declarers: this hand is played at their level' : '' },
+        h('small', {}, this.teamLabel(team)), h('b', {}, levelText(m.levels[team])), tries ? h('small', {}, tries) : null);
     };
     const playing = this.state ? levelText(this.state.level) : levelText(handLevel(m));
-    this.badge.replaceChildren(chip(0), h('span', { class: 'now' }, h('small', {}, 'Level'), h('b', {}, playing)), chip(1));
+    this.badge.replaceChildren(chip(ours), h('span', { class: 'now' }, h('small', {}, 'Level'), h('b', {}, playing)), chip(1 - ours));
     this.badge.hidden = false;
     this.placeBadge();
   }
@@ -826,12 +900,249 @@ export class GuandanGame extends Controller {
     };
   }
 
+  // --- in a room: shared/src/net/room-page.js draws this page's masked state through these ---
+
+  /** The seats: `me` drawn at the bottom, `hand` the seat whose cards are your hand (-1 watching), each seat's name and colour */
+  seatRoom({ me, hand, names, colors }) {
+    const t = this.table;
+    this.me = hand;
+    this.names = names;
+    this.colors = colors;
+    t.setSeats(4, { me, hand, direction: 'ccw' });
+    t.pillows.colour?.(Object.fromEntries(colors.map((c, s) => [t.seating.place(s), c])));
+    this.onPlates ??= () => this.placeBadge();
+    t.plates.onPlace.add(this.onPlates);
+    const partner = hand >= 0 ? partnerOf(hand) : -1;
+    names.forEach((name, s) => t.plates.set(s, { name: s === hand ? `${name} (you)` : name, color: colors[s], count: null, note: '', tag: '', warnAt: 4, out: false, winner: false, acting: false, role: s === partner ? 'partner' : '' }));
+    t.setReserveTop(BADGE_H);
+    this.updateBadge();
+  }
+
+  /** Another player sat down or left: the plates, the pillows and the badge (a watching page names the teams by their players) */
+  seatNames({ names, colors, hand }) {
+    const t = this.table;
+    this.names = names;
+    this.colors = colors;
+    names.forEach((name, s) => t.plates.set(s, { name: s === hand ? `${name} (you)` : name, color: colors[s] }));
+    t.pillows.colour?.(Object.fromEntries(colors.map((c, s) => [t.seating.place(s), c])));
+    this.updateBadge();
+  }
+
+  /** The table laid out from a masked state at once: on joining, sitting down, and catching up */
+  lay(state) {
+    const t = this.table;
+    this.state = state;
+    this.phase = state.over ? 'result' : state.phase;
+    const me = t.handSeat;
+    setSortLevel(state.level);
+    this.markWilds(state.level);
+    t.hand.reserve(Math.max(27, ...state.hands.map((x) => x.length)));
+    t.fans.clear();
+    t.glow([]);
+    this.tributeShown.clear();
+    for (let s = 0; s < 4; s++) {
+      if (s === me) continue;
+      const cards = state.over ? sortCards(state.hands[s], state.level) : state.hands[s];
+      t.fans.set(s, cards.slice());
+      cards.forEach((c, k) => {
+        t.deck.set(c, { ...t.fanPose(s, k, cards.length), ...(state.over ? { quat: faceUp(0) } : {}), visible: true, glow: 0, dim: 0 });
+        t.setFace(c, state.over ? c % 54 : null);
+      });
+    }
+    // The round's plays in front of their seats (the play to beat raised), and the rounds before swept face down into the middle
+    this.onTable.clear();
+    this.topCards = [];
+    this.pile = 0;
+    if (state.top) {
+      state.last.forEach((x, seat) => { if (Array.isArray(x)) this.onTable.set(seat, x.slice()); });
+      this.onTable.set(state.top.seat, state.top.cards.slice());
+      this.topCards = this.onTable.get(state.top.seat);
+    }
+    const showing = new Set([...this.onTable.values()].flat());
+    for (const c of state.played) if (!showing.has(c)) this.toPile(c, true);
+    for (const [seat, cards] of this.onTable) {
+      const raise = cards === this.topCards ? RAISE : 0;
+      cards.forEach((c, k) => { t.deck.set(c, { ...t.playPose(seat, k, cards.length, { raise, gap: GAP }), visible: true, glow: 0, dim: 0 }); t.setFace(c, c % 54); });
+    }
+    if (this.topCards.length && !state.over) t.glow(this.topCards, state.top.combo.bomb ? 0.55 : 0.32);
+    // A tribute card paid and not yet handed over lies face up in front of its payer
+    const tr = state.tribute;
+    if (state.phase === 'tribute' && tr && !tr.given.length) {
+      for (const [seat, c] of Object.entries(tr.paid)) {
+        t.deck.set(c, { ...this.tributePose(Number(seat)), visible: true, glow: 0, dim: 0 });
+        t.setFace(c, c % 54);
+        this.tributeShown.add(c);
+      }
+    }
+    if (me >= 0) {
+      for (const c of state.hands[me]) t.setFace(c, c % 54);
+      t.hand.set(state.hands[me]);
+    } else t.hand.set([]);
+    if (this.grouped) this.regroup();
+    t.plates.clearNotes();
+    // Each seat's last play this round, named as it was played (the log keeps the play's combo)
+    const comboOf = (seat) => state.log.findLast((x) => x.seat === seat && x.cards)?.combo ?? null;
+    if (state.top) state.last.forEach((x, seat) => { if (x) t.plates.set(seat, { note: x === 'pass' ? 'Pass' : shortLabel(x, comboOf(seat), state.level) }); });
+    for (let s = 0; s < 4; s++) {
+      const place = state.out.indexOf(s) + 1;
+      t.plates.set(s, { winner: place === 1, out: place > 1, ...(place ? { note: `${ordinal(place)} out!` } : {}) });
+    }
+    if (state.phase === 'tribute' && tr) {
+      const lines = this.openTribute(state);
+      for (const g of tr.given) lines.append(h('p', { class: 'ex' }, exchangeText(g, this.shown())));
+      for (const g of tr.returned) lines.append(h('p', { class: 'ex' }, exchangeText({ from: g.from, to: g.to, card: g.card }, this.shown())));
+    } else this.closeTribute();
+    this.updatePlates();
+    this.updateBadge();
+    t.plates.setActing(state.over ? -1 : state.turn);
+    t.changed();
+  }
+
+  /** The shuffle and the deal, the level, and the tribute's panel, drawn from the masked state after the deal */
+  async dealShow(state) {
+    const t = this.table;
+    this.state = state;
+    this.phase = 'deal';
+    setSortLevel(state.level);
+    this.onTable.clear();
+    this.tributeShown.clear();
+    this.topCards = [];
+    this.pile = 0;
+    t.glow([]);
+    this.closeTribute();
+    if (this.grouped) { this.grouped = false; t.hand.setGroups(null); }
+    t.hand.setSort(t.hand.sort);
+    t.hand.reserve(27);
+    t.plates.clearNotes();
+    for (let s = 0; s < 4; s++) t.plates.set(s, { out: false, winner: false });
+    this.updateBadge();
+    await t.shuffle(ALL, this.rng);
+    this.check();
+    this.markWilds(state.level);
+    await this.dealAnimation(state);
+    this.check();
+    this.updatePlates();
+    await this.afterDeal(state);
+    this.check();
+    if (state.phase === 'tribute') {
+      this.phase = 'tribute';
+      this.openTribute(state);
+    } else {
+      this.phase = 'play';
+      t.plates.clearNotes();
+      t.plates.set(state.turn, { note: 'Leads' });
+    }
+    t.plates.setActing(state.turn);
+  }
+
+  /** Your turn in a room (your tribute, your card back, or your play): your move, or null if it's taken away (cancelAsk) */
+  async ask(state) {
+    this.state = state;
+    this.cancelled = false;
+    try {
+      return state.phase === 'tribute' ? await this.humanTribute(state) : await this.humanMove(state);
+    } catch (error) {
+      if (error instanceof Stopped) return null;
+      throw error;
+    }
+  }
+
+  cancelAsk() {
+    this.cancelled = true;
+    this.resolveHuman?.(null);
+    this.app.actions.cancel();
+  }
+
+  /** A robot's move on the dealing page: a Normal robot, from the seat's view */
+  async decideFor(seat, v, { persona }) {
+    await this.botsReady;
+    const moves = legalFromView(v);
+    const [move] = await Promise.all([
+      this.host.decide(v, { level: DIFFICULTIES.normal, persona, seed: null, names: this.names }),
+      this.think(seat, moves.length > 8 ? 0.7 : moves.length > 2 ? 0.4 : 0.15)
+    ]);
+    if (!move) return null;
+    if (move.type === 'play') return { type: 'play', seat, cards: move.cards, as: move.as ?? null };
+    return move.type === 'pass' ? { type: 'pass', seat } : { type: move.type, seat, card: move.card };
+  }
+
+  /** Each seat's tag (deals, away, robot playing) and who is to play */
+  plates({ tags, acting }) {
+    tags.forEach((tag, s) => this.table.plates.set(s, { tag }));
+    this.table.plates.setActing(acting);
+  }
+
+  /** The hand's result card in a room: the finishing order and both teams' levels */
+  resultCard({ state: s, names, me, next }) {
+    document.querySelector('#ui > .toast')?.classList.add('gone');
+    this.updateBadge();
+    const entry = this.match.hands[this.match.hands.length - 1];
+    const n = names.map((x, i) => (i === me ? 'You' : x));
+    const ours = me >= 0 && entry.team === teamOf(me);
+    const mine = me >= 0 ? teamOf(me) : 0;
+    const winners = me >= 0 && ours ? `You and ${names[partnerOf(me)]}` : `${names[entry.team]} and ${names[entry.team + 2]}`;
+    const rows = entry.order.map((seat, k) => [`${k === 3 && entry.finish === 2 ? 'Last' : ordinal(k + 1)}${k === 2 && entry.finish === 2 ? ' (last)' : ''}`, n[seat], teamOf(seat) === mine ? 'plus' : '']);
+    if (entry.finish === 2) rows.splice(2, 2, ['Last', `${n[entry.order[2]]}, ${n[entry.order[3]]}`, '']);
+    for (const team of [mine, 1 - mine]) rows.push([this.teamLabel(team), `${levelText(entry.before[team])} → ${levelText(entry.after[team])}`, entry.team === team ? (team === mine ? 'plus' : 'minus') : '']);
+    const sub = entry.won ? `${winners} won at A with a ${finishText(entry.finish)} finish.`
+      : `A ${finishText(entry.finish)} finish: ${ours ? 'your team goes' : `${winners} go`} up ${entry.gain} level${entry.gain === 1 ? '' : 's'}${entry.after[entry.team] === ACE_LEVEL ? ' to A' : ''}.${entry.dropped !== null ? ` ${me >= 0 && entry.dropped === mine ? 'Your team' : 'They'} failed at A three times: back to 2.` : ''}`;
+    return showResult(this.app, {
+      title: entry.won ? (ours ? 'You won the match!' : `${winners} won the match`) : ours ? 'Your team went out first!' : `${winners} went out first`,
+      sub, rows, why: loadSettings().hints && this.hints !== false ? explainHand(s, entry, n, this.options, me) : null, next
+    });
+  }
+
+  /** The score sheet in a room: each hand's level, who went out first, and the levels after it */
+  roomSheet({ match: m }) {
+    const mine = this.myTeam();
+    const label = (team) => this.teamLabel(team);
+    return {
+      title: 'Score sheet', sub: `Levels from ${levelText(m.start)} to A: win a hand at your A with a 1-2 or 1-3`,
+      body: sheetBox({
+        columns: ['Level', 'Won', label(mine), label(1 - mine)],
+        rows: m.hands.map((x, i) => [`Hand ${i + 1}`, `${levelText(x.played)}${x.declarers === null ? '' : ` (${label(x.declarers).toLowerCase()})`}`, `${label(x.team)} ${finishText(x.finish)}${x.won ? ' ★' : ''}`, levelText(x.after[mine]), levelText(x.after[1 - mine])]),
+        totals: ['', '', levelText(m.levels[mine]), levelText(m.levels[1 - mine])],
+        note: `A 1-2 finish is worth ${this.options.jump} levels, a 1-3 two, a 1-4 one. The winners become declarers: the next hand is played at their level.`
+      })
+    };
+  }
+
+  /** The match's result in a room: a team wins */
+  matchCard({ match: m, names, me }) {
+    const won = me >= 0 && m.winner === teamOf(me);
+    return {
+      won, title: won ? 'You won the match!' : `${names[m.winner]} and ${names[m.winner + 2]} won the match`,
+      sub: `After ${m.hands.length} hands${m.start ? ', from 10' : ''}.`,
+      rows: [0, 1].map((team) => [this.teamLabel(team), levelText(m.levels[team]), team === m.winner ? 'plus' : ''])
+    };
+  }
+
+  /** For the room checks: what the table draws against the state, as a list of differences */
+  drawnProblems() {
+    const s = this.state, t = this.table, out = [];
+    if (!s) return out;
+    const me = t.handSeat;
+    const list = (a) => a.slice().sort((x, y) => x - y).join(',');
+    if (me >= 0 && list(t.hand.cards) !== list(s.hands[me])) out.push(`your hand ${list(t.hand.cards)}, not ${list(s.hands[me])}`);
+    for (let seat = 0; seat < 4; seat++) if (seat !== me && list(t.fans.get(seat) ?? []) !== list(s.hands[seat])) out.push(`seat ${seat + 1} holds ${(t.fans.get(seat) ?? []).length}, not ${s.hands[seat].length}`);
+    const up = new Set([...(me >= 0 ? s.hands[me] : []), ...(s.over ? s.hands.flat() : []), ...this.tributeShown]);
+    for (const cards of this.onTable.values()) for (const c of cards) up.add(c);
+    for (const c of ALL) {
+      const p = t.deck.pose(c);
+      if (!p.visible || p.layer >= 54) continue;
+      if (p.layer !== c % 54) out.push(`card ${c} shows face ${p.layer}`);
+      else if (!up.has(c)) out.push(`card ${c} lies face up`);
+    }
+    if (s.top && !s.over) for (const c of s.top.cards) if (t.deck.pose(c).layer !== c % 54) out.push(`the play to beat's ${c} is face down`);
+    return out;
+  }
+
   // --- for Pip and the play scripts ---
 
   advice() {
     const s = this.state;
-    if (!s || s.turn !== 0 || s.over || !this.resolveHuman || !this.bots) return null;
-    const move = this.bots.decide(view(s, 0), { level: this.bots.COACH_LEVEL, persona: COACH, seed: `hint-${s.log.length}`, names: this.names });
+    if (!s || s.turn !== this.me || s.over || !this.resolveHuman || !this.bots) return null;
+    const move = this.bots.decide(view(s, this.me), { level: this.bots.COACH_LEVEL, persona: COACH, seed: `hint-${s.log.length}`, names: this.names });
     if (!move) return null;
     const hand = this.table.hand;
     return {
@@ -869,13 +1180,15 @@ export class GuandanGame extends Controller {
   visible() {
     const s = this.state;
     if (!s) return { phase: this.phase };
-    const mine = s.turn === 0 && !s.over && !!this.resolveHuman;
+    const me = this.me;
+    const mine = me >= 0 && s.turn === me && !s.over && !!this.resolveHuman;
     const hand = this.table.hand;
     const tr = s.tribute;
+    const held = me >= 0 ? s.hands[me] : [];
     return {
-      phase: this.phase, players: 4, turn: s.turn, myTurn: mine, hand: sortCards(s.hands[0], s.level), selected: mine ? hand.selectedCards() : [],
-      legal: mine ? legal(s, 0) : [], level: s.level, levels: this.match.levels.slice(), declarers: this.match.declarers,
-      wilds: s.hands[0].filter((c) => faceOf(c) === s.level * 4 + HEARTS),
+      phase: this.phase, me, players: 4, turn: s.turn, myTurn: mine, hand: sortCards(held, s.level), selected: mine ? hand.selectedCards() : [],
+      legal: mine ? legal(s, me) : [], level: s.level, levels: this.match.levels.slice(), declarers: this.match.declarers,
+      wilds: held.filter((c) => faceOf(c) === s.level * 4 + HEARTS),
       top: s.top ? { seat: s.top.seat, cards: s.top.cards.slice(), label: describe(s.top.combo, s.level, s.top.cards), type: s.top.combo.type, as: s.top.combo.id } : null,
       table: Object.fromEntries([...this.onTable.entries()].map(([seat, cards]) => [seat, cards.slice()])), counts: s.hands.map((x) => x.length),
       // Every card face up on the table (the plays, a tribute card crossing over) with its rectangle on screen (CSS px, centre and size)

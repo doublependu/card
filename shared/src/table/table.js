@@ -13,7 +13,7 @@ import { Vector3, Quaternion, MathUtils } from 'three';
 import { CardAtlas } from '../cards/atlas.js';
 import { DeckView, faceDown, faceUp } from '../cards/deck-view.js';
 import { shuffleShow, SHUFFLE_GROUP, SHOWS } from '../cards/shuffle.js';
-import { stageFrame, Layers } from '../cards/choreo.js';
+import { stageFrame, Layers, footprintsOverlap } from '../cards/choreo.js';
 import { Trails } from '../cards/trails.js';
 import { Sparks } from '../cards/sparks.js';
 import { buildCarpet } from './carpet.js';
@@ -32,6 +32,13 @@ const UP_V = new Vector3(0, 1, 0);
 const LEN = new Vector3();
 /** A card's turn about the vertical (its length's direction on the carpet) */
 const yawOf = (q) => { const z = LEN.set(0, 0, 1).applyQuaternion(q); return Math.atan2(z.x, z.z); };
+/** Each pose's place in the order cards land in it: the lowest first (ties: as given) */
+const landingRanks = (list) => {
+  const order = list.map((_, k) => k).sort((a, b) => list[a].pos.y - list[b].pos.y || a - b);
+  const rank = new Array(list.length);
+  order.forEach((k, r) => { rank[k] = r; });
+  return rank;
+};
 const span01 = (t, a, b) => Math.min(1, Math.max(0, (t - a) / (b - a)));
 const smoothstep = (t) => t * t * (3 - 2 * t);
 
@@ -424,32 +431,85 @@ export class Table {
 
   /**
    * Plays cards from a seat (your hand or their fan) to poses: an array, one per card, or a function (k, count) → pose. Faces are shown
-   * on the way. Resolves on arrival.
+   * on the way. Each card ends exactly in its pose, and they land in the order the poses' heights say (the lowest first), so a row's
+   * corners all show; none passes through another on the way. Resolves on arrival.
    */
   async play(seat, cards, poses, { face = (c) => c % 54, duration = 0.34, stagger = 0.04, lift = 0.05 } = {}) {
-    const me = seat === this.handSeat;
-    if (me) this.hand.remove(cards);
-    else {
-      const fan = this.fans.get(seat) ?? [];
-      this.fromTop(fan, cards);
-      this.fans.set(seat, fan.filter((c) => !cards.includes(c)));
-    }
-    for (const c of cards) this.deck.setFace(c, face(c));
     const list = typeof poses === 'function' ? cards.map((_, k) => poses(k, cards.length)) : poses;
+    const fan = seat === this.handSeat ? null : this.fans.get(seat) ?? [];
+    const fromFan = fan ? cards.filter((c) => fan.includes(c)) : [];
+    const loose = cards.filter((c) => !fromFan.includes(c));
+    if (seat === this.handSeat) this.hand.remove(cards);
     this.sound('play');
-    // From a fan, several cards leave as one packet; a single card comes off the fan's top and stays above it until it's clear
-    const moves = !me && cards.length > 1 ? [this.playPacket(cards, list, { duration, lift })]
-      : cards.map((c, k) => this.deck.move(c, list[k], { duration, delay: k * stagger, lift, easing: ease.out, group: 'cards', leave: !me, clear: 0.012 }));
-    if (!me) moves.push(this.layFan(seat));
+    const moves = [];
+    if (fromFan.length) moves.push(this.playFromFan(seat, fromFan, fromFan.map((c) => list[cards.indexOf(c)]), { face, duration, lift }));
+    // From your hand (or anywhere but a fan): one at a time, each landing on the ones below it
+    if (loose.length) {
+      for (const c of loose) this.deck.setFace(c, face(c));
+      const rank = landingRanks(loose.map((c) => list[cards.indexOf(c)]));
+      moves.push(...loose.map((c, k) => this.deck.move(c, list[cards.indexOf(c)], { duration, delay: rank[k] * stagger, lift, easing: ease.out, group: 'cards', leave: !!fan, clear: 0.012 })));
+    }
     await Promise.all(moves);
     this.stage.shadowsDirty = true;
     this.changed();
   }
 
   /**
-   * Cards from the top of a fan to poses, as a real hand plays them: the packet lifts off (all alike) and heads that way, turns over in
-   * the air as one block, and spreads into the poses, each card staying above the ones it lay on while they overlap (spreadFlat). Each
-   * card that left the fan higher lands lower, as a packet turned over does.
+   * Cards from a seat's fan (face down, each lying on the one before) to poses. One card comes off the fan's top and stays above it
+   * until it's clear. Several leave as one packet, as a real hand puts them down: it lifts off, turns over in the air as one block, so
+   * the card on top of it lands lowest, and spreads into the poses (playPacket). So the packet holds them in the order they land, the
+   * first on top.
+   *
+   * A card can change places unseen only with one that shows the same back. With one pack, every back is the same: before the packet
+   * lifts off the fan's top, the leaving cards change places with the top cards, the first to land on top. Two packs (Guandan, Tractor)
+   * show two backs, so a leaving card may lie under one that stays: then they're pulled out, the first to land first, each sliding out
+   * from under the fan and rising to just under the ones pulled out before, which wait above. A single card that a card of the other back
+   * lies on slides out the same way, then flies.
+   */
+  async playFromFan(seat, cards, list, { face, duration, lift }) {
+    const deck = this.deck;
+    const fan = this.fans.get(seat);
+    const landing = landingRanks(list).map((r, k) => [r, k]).sort((a, b) => a[0] - b[0]).map(([, k]) => cards[k]);
+    const poseOf = new Map(cards.map((c, k) => [c, list[k]]));
+    const oneBack = new Set(fan.map((c) => deck.pose(c).layer)).size <= 1;
+    const leaving = new Set(cards);
+    let pull = false;
+    if (cards.length === 1) {
+      this.fromTop(fan, cards);
+      pull = this.covered(fan, cards[0]);
+    } else if (oneBack) {
+      this.placeInFan(fan, new Map(landing.map((c, k) => [c, fan.length - 1 - k])));
+    } else pull = true;
+    this.fans.set(seat, fan.filter((c) => !leaving.has(c)));
+    if (pull) {
+      const spot = this.pullPose(seat, cards);
+      const top = pileY(0) + 0.02 + landing.length * CARD_T;
+      let rest = fan.slice();
+      for (const [k, c] of landing.entries()) {
+        const slide = Math.max(0.03, duration * (cards.length > 1 ? 0.22 : 0.45));
+        await this.slideOut(rest, [c], spot, { duration: slide });
+        rest = rest.filter((o) => o !== c);
+        // Up to just under the ones pulled out before, done before the next one has slid in under it
+        if (cards.length > 1) {
+          const up = deck.move(c, { ...spot, pos: v3(spot.pos.x, top - k * CARD_T, spot.pos.z) }, { duration: slide * 0.85, lift: 0, easing: ease.out, group: 'cards' });
+          if (k === landing.length - 1) await up;
+        }
+      }
+    }
+    for (const c of cards) deck.setFace(c, face(c));
+    const moves = [this.layFan(seat)];
+    if (cards.length === 1) moves.push(deck.move(cards[0], list[0], { duration, lift, easing: ease.out, group: 'cards', leave: true, clear: 0.012 }));
+    else moves.push(this.playPacket(landing, landing.map((c) => poseOf.get(c)), { duration, lift }));
+    await Promise.all(moves);
+    // Exactly in their poses (the spread ends there to within rounding)
+    for (const c of cards) deck.set(c, poseOf.get(c));
+  }
+
+  /**
+   * Cards from the top of a fan (or pulled out of it) to poses, as a real hand plays them: the packet lifts off (all alike) and heads
+   * that way, turns over in the air as one block, and spreads into the poses, each card staying above the ones it lay on while they
+   * overlap (spreadFlat). Each card that left higher lands lower, as a packet turned over does: `cards` top first, in the order they
+   * land.
    */
   async playPacket(cards, list, { duration = 0.34, lift = 0.05, group = 'cards' } = {}) {
     const deck = this.deck;
@@ -463,6 +523,75 @@ export class Table {
     if (axis.lengthSq() < 1e-8) axis.set(1, 0, 0);
     await this.turnBlock(cards, { pivot: mean(cards.map((c) => deck.pose(c).pos.clone())), axis: axis.normalize(), duration: duration * 0.4, group });
     await this.spreadFlat(cards.map((c, j) => ({ i: c, to: list[j] })), { duration: duration * 0.7, group });
+  }
+
+  /** Is card c, in a fan, under a card above it there? */
+  covered(fan, c) {
+    const k = fan.indexOf(c);
+    const a = this.deck.pose(c);
+    return fan.slice(k + 1).some((o) => {
+      const b = this.deck.pose(o);
+      return footprintsOverlap(a.pos.x, a.pos.z, yawOf(a.quat), a.scale ?? 1, b.pos.x, b.pos.z, yawOf(b.quat), b.scale ?? 1);
+    });
+  }
+
+  /**
+   * Puts cards at places in a fan (`wanted`: card → index), unseen: each card goes only to a place that shows the same back as it, and
+   * the other cards fill the places left, each back's in their order. `fan` changes in place.
+   */
+  placeInFan(fan, wanted) {
+    const deck = this.deck;
+    const poses = fan.map((c) => { const p = deck.pose(c); return { pos: p.pos.clone(), quat: p.quat.clone(), scale: p.scale }; });
+    const layerAt = fan.map((c) => deck.pose(c).layer);
+    const next = fan.map(() => null);
+    for (const [c, k] of wanted) next[k] = c;
+    for (const layer of new Set(layerAt)) {
+      const free = [...fan.keys()].filter((k) => layerAt[k] === layer && next[k] === null);
+      fan.filter((c) => !wanted.has(c) && deck.pose(c).layer === layer).forEach((c, j) => { next[free[j]] = c; });
+    }
+    const moved = [];
+    next.forEach((c, k) => { if (fan[k] !== c) { deck.set(c, poses[k]); moved.push(c); } });
+    fan.splice(0, fan.length, ...next);
+    if (moved.length) deck.onSwap?.(...moved); // (for the tests' crossing checker: the cards jumped, they didn't pass)
+  }
+
+  /**
+   * Where cards pulled out of a seat's fan lie, squared: in front of it towards the middle, just clear of it, face down and sideways, so
+   * they stay clear of the seat's play spot too
+   */
+  pullPose(seat, cards) {
+    const s = this.seating.spot(seat, 0.04);
+    const tx = -s.nz, tz = s.nx;
+    const along = cards.reduce((sum, c) => { const p = this.deck.pose(c).pos; return sum + (p.x - s.x) * tx + (p.z - s.z) * tz; }, 0) / cards.length;
+    // Clear of the fan's cards (scale 0.86, turned up to a quarter radian) by 6 mm
+    const reach = 0.86 * (CARD_H / 2 + (CARD_W / 2) * 0.25) + 0.86 * (CARD_W / 2) + 0.006;
+    return { pos: v3(s.x + tx * along + s.nx * reach, pileY(0), s.z + tz * along + s.nz * reach), quat: faceDown(s.facing + Math.PI / 2), scale: 0.86 };
+  }
+
+  /**
+   * Slides `cards` from a fan out from under it, flat, to `to`, each staying under the cards it lay under (and on those it lay on) while
+   * they overlap, the fan's other cards standing still (choreo.js's Layers)
+   */
+  slideOut(fan, cards, to, { duration = 0.16, group = 'cards' } = {}) {
+    const deck = this.deck;
+    const moving = new Set(cards);
+    const still = fan.filter((c) => !moving.has(c)).map((c) => { const p = deck.pose(c); return { i: c, x: p.pos.x, z: p.pos.z, yaw: yawOf(p.quat), scale: p.scale ?? 1, y: p.pos.y }; });
+    const from = cards.map((c) => { const p = deck.pose(c); return { i: c, pos: p.pos.clone(), quat: p.quat.clone(), scale: p.scale ?? 1 }; });
+    const ids = [...still.map((c) => [c.i, c.y]), ...from.map((c) => [c.i, c.pos.y])].sort((a, b) => a[1] - b[1]).map(([i]) => i);
+    const rank = new Map(ids.map((i, k) => [i, k]));
+    const layers = new Layers(ids);
+    const now = new Map();
+    for (const c of from) deck.set(c.i, { bend: 0, peel: 0 });
+    return tween(duration, (k) => {
+      for (const c of still) now.set(c.i, { ...c, rank: rank.get(c.i) });
+      for (const c of from) {
+        const q = (now.get(c.i)?.quat ?? new Quaternion()).slerpQuaternions(c.quat, to.quat, k);
+        const scale = c.scale + ((to.scale ?? c.scale) - c.scale) * k;
+        now.set(c.i, { x: c.pos.x + (to.pos.x - c.pos.x) * k, z: c.pos.z + (to.pos.z - c.pos.z) * k, yaw: yawOf(q), scale, y: c.pos.y + (to.pos.y - c.pos.y) * k, rank: rank.get(c.i), quat: q });
+      }
+      layers.resolve(now);
+      for (const c of from) { const n = now.get(c.i); deck.set(c.i, { pos: tmp.set(n.x, n.y, n.z), quat: n.quat, scale: n.scale }); }
+    }, { easing: ease.inOut, group });
   }
 
   /**
@@ -555,12 +684,13 @@ export class Table {
   /**
    * Slides lying cards to where they lie next (`items`: { i, to: { pos, quat, scale } }, every pose flat), each staying above the ones
    * it started above for as long as they overlap (choreo.js's Layers), so none slides through another; they settle to their heights as
-   * they come clear.
+   * they come clear, and change places, where their poses ask, only while they don't overlap.
    */
   spreadFlat(items, { duration = 0.28, group = 'cards' } = {}) {
     const from = items.map(({ i, to }) => { const p = this.deck.pose(i); return { i, to, pos: p.pos.clone(), quat: p.quat.clone(), scale: p.scale }; });
     const layers = new Layers([...from].sort((a, b) => a.pos.y - b.pos.y).map((c) => c.i));
-    const rank = new Map(layers.order.map((i, k) => [i, k]));
+    // Heading for the order their poses' heights say (the order they start in, when the packet was put in order before it lifted)
+    const rank = new Map([...from].sort((a, b) => a.to.pos.y - b.to.pos.y).map((c, k) => [c.i, k]));
     const cards = new Map();
     return tween(duration, (k) => {
       for (const c of from) {

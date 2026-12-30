@@ -552,7 +552,8 @@ export class RoomPage {
       const auto = !!h.auto?.[s];
       if (!out && !away && !(auto && now >= h.turnTs + AUTO_WAIT)) return;
     }
-    const once = `robot${h.no}:${h.k}`;
+    // (Keys carry the deal's first commitment: a new match counts its hands from 1 again, and a voided hand is dealt again as the same no)
+    const once = `robot${h.no}:${h.k}:${h.commits[0]}`;
     if (this.sent.has(once)) return;
     this.sent.add(once);
     this.robotMove(s);
@@ -636,7 +637,7 @@ export class RoomPage {
   sendReady(no) {
     const h = this.net.hand;
     if (this.stopped || this.mySeat < 0 || h?.no !== no || (!h.over && !h.voided) || h.ready.includes(this.mySeat)) return;
-    this.submit({ t: 'ready', no, seat: this.mySeat }, `ready${no}`);
+    this.submit({ t: 'ready', no, seat: this.mySeat }, `ready${no}:${h.commits[0]}`);
   }
 
   // --- often ---

@@ -1,6 +1,7 @@
 // npm run play -- <strategy> <difficulty> <hands> [profile]: one of the game's play strategies plays through the real interface in Chrome
 // (taps on cards, buttons and the table), with a video, a trace of what it did, and the console's errors. Recordings go to the main
-// checkout's recordings/<game>/. Exit code 1 on page errors or a stall.
+// checkout's recordings/<game>/. On every second hand it opens the result card's Score sheet and goes Back before the next hand.
+// Exit code 1 on page errors or a stall.
 //   npm run play -- solid normal 10
 //   PROFILE=phone npm run play -- clicker easy 3
 import { mkdirSync } from 'node:fs';
@@ -23,7 +24,7 @@ const game = await lib.openGame(browser, server.url, {
 });
 const rng = lib.scriptRng(Number(process.env.SEED ?? 7));
 const trace = [];
-let hands = 0, lastChange = Date.now(), lastKey = '', failed = null;
+let hands = 0, lastChange = Date.now(), lastKey = '', failed = null, pausedSince = 0;
 try {
   await (mod.start ?? ((g) => lib.press(g, '[data-go="play"]')))(game, lib);
   for (;;) {
@@ -31,6 +32,9 @@ try {
     const key = JSON.stringify([s.screen, s.game?.turn, s.game?.phase, s.hand?.cards?.length, s.result?.text?.length, s.buttons.map((b) => b.id)]);
     if (key !== lastKey) { lastKey = key; lastChange = Date.now(); }
     if (Date.now() - lastChange > 90000) throw new Error(`Stalled: ${JSON.stringify(s).slice(0, 800)}`);
+    // Paused with the table showing and no pause screen or panel: nothing on screen can resume it
+    pausedSince = s.paused && s.screen === 'playing' ? pausedSince || Date.now() : 0;
+    if (pausedSince && Date.now() - pausedSince > 3000) throw new Error(`Stalled: paused, with nothing on screen to resume it: ${JSON.stringify(s).slice(0, 600)}`);
     if (s.screen === 'menu' && hands > 0) break;
     // A hand over: its result card, or (a game with none, as Blackjack) the game's own handOver(s), and its nextHand(game, lib) to go on
     const over = s.result ? s.result.text : mod.handOver?.(s);
@@ -39,6 +43,13 @@ try {
       trace.push({ t: Date.now(), result: over.slice(0, 200) });
       console.log(`hand ${hands}: ${over.slice(0, 120)}`);
       if (hands >= HANDS) { await lib.screenshot(game, join(dir, "last.png")); break; }
+      if (s.result && hands % 2 === 1 && await game.page.$('.result-card [data-sheet]')) {
+        await lib.press(game, '.result-card [data-sheet]');
+        await game.page.waitForFunction(() => window.__game.state().screen === 'sheet', null, { timeout: 5000 });
+        await lib.press(game, '[data-screen="sheet"] [data-go="back"]');
+        await game.page.waitForTimeout(200);
+        trace.push({ t: Date.now(), did: 'score sheet, back' });
+      }
       if (s.result) await lib.press(game, '[data-next]');
       else await mod.nextHand(game, lib);
       await game.page.waitForTimeout(200);

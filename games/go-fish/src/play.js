@@ -587,7 +587,7 @@ export class FishGame extends Controller {
       sub: `${W.books(Math.max(...s.books.map((b) => b.length)))} ${s.winners.length > 1 ? 'each' : 'wins'}.`,
       rows: this.rowsFor(s, names),
       why: loadSettings().hints || this.mode === 'lesson' ? explainGame(s, names) : null,
-      next: 'New game', sheet: this.mode === 'play' ? () => this.app.openSheet(() => { this.app.hidePanel('playing'); }) : null
+      next: 'New game', sheet: this.mode === 'play' ? () => this.app.openSheet() : null
     });
     if (what === 'hidden') throw new Stopped();
   }

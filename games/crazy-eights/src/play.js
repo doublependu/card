@@ -373,7 +373,7 @@ export class EightsGame extends Controller {
       title: s.winner === 0 ? 'You went out!' : `${name(s.winner)} went out`,
       sub: s.winner === 0 ? `You score ${scores[0]} from the cards left in the others’ hands.` : `${name(s.winner)} scores ${scores[s.winner]}.`,
       rows, why: loadSettings().hints || this.mode === 'lesson' ? explainHand(s, this.robots.map((r) => r.name)) : null,
-      next: over ? 'See the result' : 'Next hand', sheet: () => this.app.openSheet(() => { this.app.hidePanel('playing'); })
+      next: over ? 'See the result' : 'Next hand', sheet: () => this.app.openSheet()
     });
     if (what === 'hidden') throw new Stopped();
   }

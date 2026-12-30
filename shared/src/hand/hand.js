@@ -8,7 +8,7 @@
 // asks the game to play.
 
 import { Vector3, Quaternion } from 'three';
-import { layoutHand, inCard, LIFT } from './layout.js';
+import { layoutHand, inCard, liftsFor } from './layout.js';
 import { CARD_H, CARD_W } from '../table/layout.js';
 
 const TILT = 0.22; // the face leans back a little to catch the key light
@@ -250,10 +250,10 @@ export class Hand {
     this.targets = new Map();
     const order = [...this.cards.keys()].sort((a, b) => this.result.cards[a].depth - this.result.cards[b].depth);
     this.depthRank = new Map(order.map((idx, rank) => [this.cards[idx], rank]));
+    const lifts = liftsFor(this.result, this.cards.map((c) => this.selected.has(c)));
     this.cards.forEach((c, i) => {
       const slot = this.result.cards[i];
-      const lift = this.selected.has(c) ? LIFT * this.result.cardH : 0;
-      const target = { x: slot.x, y: slot.y, rot: slot.rot, lift, h: this.result.cardH };
+      const target = { x: slot.x, y: slot.y, rot: slot.rot, lift: lifts[i], h: this.result.cardH };
       this.targets.set(c, target);
       if (snap || !this.state.has(c)) this.state.set(c, { ...target });
     });
@@ -283,16 +283,23 @@ export class Hand {
     const stage = this.stage;
     const cam = stage.camera;
     const t = Math.tan((cam.fov * Math.PI) / 360);
-    // Cards lean back by TILT, so a card's lower edge is nearer than its top: where rows (or a column) overlap, the card above would
-    // draw over the indices of the one below. Bringing each card nearer by its height on screen times the lean cancels that, and the
-    // draw order is the layout's again. Position and scale both follow d, so nothing moves on screen.
-    const lean = (s.y / stage.height) * 2 * BASE_DISTANCE * t * Math.sin(TILT) * 1.1;
-    const d = BASE_DISTANCE - depth * DEPTH_STEP - lean;
     const ndcX = (s.x / stage.width) * 2 - 1;
     const ndcY = 1 - ((s.y - s.lift) / stage.height) * 2;
+    // Cards lean back by TILT, so a card's lower edge is nearer than its top: where cards overlap, a card drawn lower (the row in front,
+    // or a selected card's neighbour) would come nearer than the card it should lie under, and cover its index. Where the camera's ray
+    // through a point of the screen meets a card's face, its depth is d·g(centre)/g(point), with g = 1 - tan(TILT)·t·(the ray's height
+    // along the card's own up), the same g for every card the point is on. So a card at d = (BASE - depth·STEP)·g(top)/g(centre) lies at
+    // (BASE - depth·STEP)·g(top)/g(point) at every point of the screen: the layout's order wins wherever cards overlap, whether lifted,
+    // in rows or in columns. Position and scale both follow d, so nothing moves on screen.
+    const lean = Math.tan(TILT) * t;
+    const g = 1 - lean * (Math.sin(s.rot) * ndcX * stage.aspect + Math.cos(s.rot) * ndcY);
+    const d = ((BASE_DISTANCE - depth * DEPTH_STEP) * (1 - lean)) / g;
     const pos = new Vector3(ndcX * d * t * stage.aspect, ndcY * d * t, -d).applyMatrix4(cam.matrixWorld);
     const quat = cam.quaternion.clone().multiply(tmpQ.setFromAxisAngle(Z, -s.rot)).multiply(qTilt);
-    const scale = ((s.h / stage.height) * 2 * d * t) / CARD_H / Math.cos(TILT * 0.5);
+    // The size that puts the card's top edge, where its index is, exactly where the layout says: the lean foreshortens a face less the
+    // lower on the screen it is, so a fixed size would draw cards low on the screen taller than the layout, over the indices above
+    const top = ndcY + (s.h / stage.height) * Math.cos(s.rot);
+    const scale = ((s.h / stage.height) * 2 * d * t * Math.cos(s.rot)) / CARD_H / (Math.cos(TILT) * Math.cos(s.rot) - top * t * Math.sin(TILT));
     return { pos, quat, scale, bend: 0, peel: 0 };
   }
 

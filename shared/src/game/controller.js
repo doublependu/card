@@ -33,6 +33,12 @@ export class Controller {
 
   /** Waits while paused; throws once stopped */
   async gate() {
+    // A pause with the table showing and nothing on screen to end it (no pause screen, no panel) would wait for ever: a path that
+    // paused and forgot to resume. Resume it, and say so, so the play scripts fail on it.
+    if (this.paused && !this.stopped && this.app.screen === 'playing') {
+      console.error('Paused with nothing on screen to resume it: resuming');
+      this.resume();
+    }
     if (this.paused) await new Promise((r) => this.waiters.push(r));
     this.check();
   }

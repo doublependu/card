@@ -981,7 +981,7 @@ export class BridgeGame extends Controller {
       title, sub, rows,
       why: hints ? this.bots.explainDeal(s, { names, row, par }) : null,
       next: over ? 'See the result' : 'Next deal',
-      sheet: () => this.app.openSheet(() => { this.app.hidePanel('playing'); })
+      sheet: () => this.app.openSheet()
     });
     if (what === 'hidden') throw new Stopped();
   }

@@ -675,7 +675,7 @@ export class DoudizhuGame extends Controller {
       title,
       sub: `${stakeText(s)}. The landlord ${lordWon ? 'wins' : 'pays'} ${s.stake} ${lordWon ? 'from' : 'to'} each peasant. Hand ${m.hands.length} of ${this.options.hands}.`,
       rows, why: loadSettings().hints || this.mode === 'lesson' ? explainHand(s, this.names) : null,
-      next: this.mode === 'lesson' ? 'Next' : m.over ? 'See the result' : 'Next hand', sheet: () => this.app.openSheet(() => { this.app.hidePanel('playing'); })
+      next: this.mode === 'lesson' ? 'Next' : m.over ? 'See the result' : 'Next hand', sheet: () => this.app.openSheet()
     });
     if (what === 'hidden') throw new Stopped();
   }

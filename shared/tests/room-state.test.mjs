@@ -275,3 +275,16 @@ test('an open phase: any seat may move, the dealing page moves for the table, th
   assert.equal(h().turn, 0);
   assert.equal(op('bo', { t: 'move', no: 1, k: h().k, seat: 1, m: { type: 'play', card: bos[0] } }), 'not their turn');
 });
+
+test("a page's Next hand counts in every deal: a new match numbers its hands from 1 again, and a voided hand is dealt again", async () => {
+  const { RoomPage } = await import('../src/net/room-page.js');
+  const sent = [];
+  const page = new RoomPage({ table: {} }, { log: { submit: (op) => sent.push(op) } }, { ROOM }, { settings: { players: 3 } });
+  page.mySeat = 0;
+  for (const [matches, commit] of [[1, 'a'], [2, 'b'], [2, 'c']]) {
+    page.net = { ...page.net, matches, hand: { no: 1, over: true, voided: false, ready: [], commits: [commit.repeat(32)] } };
+    page.sendReady(1);
+    page.sendReady(1);
+  }
+  assert.deepEqual(sent.map((op) => op.t), ['ready', 'ready', 'ready'], 'once in each deal');
+});

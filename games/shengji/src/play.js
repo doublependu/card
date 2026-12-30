@@ -1118,7 +1118,7 @@ export class ShengjiGame extends Controller {
       title, sub, rows,
       why: hints ? explainHand(s, row, names) : null,
       next: this.match.over ? 'See the result' : 'Next hand',
-      sheet: () => this.app.openSheet(() => { this.app.hidePanel('playing'); })
+      sheet: () => this.app.openSheet()
     });
     if (what === 'hidden') throw new Stopped();
   }

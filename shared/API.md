@@ -97,7 +97,8 @@ screen and opens the menu. Everything before the menu is in one chunk; robots' w
 ## The app — `app.js`
 
 `app.play(controller)` starts a game (`controller.run()`); `app.endGame()`, `app.startPlay()` (the menu's first item),
-`app.openSheet()` (shows `controller.sheet() → { title, sub, body }`), `app.loadCoach()`, `app.adviceFor()` (calls
+`app.openSheet()` (shows `controller.sheet() → { title, sub, body }`; opened from the table it pauses the game, and its Back resumes
+it), `app.loadCoach()`, `app.adviceFor()` (calls
 `controller.advice() → { text, show, hide }` for Pip's hint), `app.avoidRects()` (adds `controller.avoidRects()` for Pip to keep clear
 of). Table taps go to `controller.onTableTap(x, y)` (return true when used). A first press on the table goes to
 `controller.onTablePress(x, y, event)`, which may return `{ move(x, y), up(x, y), cancel() }` to own the gesture (a drag): the camera
@@ -107,7 +108,7 @@ then neither pans nor taps. A game's stylesheet loads after the shared one, so p
 ### The test hook
 
 With `?test=1`, `window.__game` gives the play scripts what's on screen and nothing else: `state()` (screen, quality, version,
-interactiveMs, frames, viewport, hand { mode, cardH, indexPx, strip, minStrip, cards: rects }, buttons, info, plates, coach, result,
+paused, interactiveMs, frames, viewport, hand { mode, cardH, indexPx, strip, minStrip, cards: rects }, buttons, info, plates, coach, result,
 versionRect, cornerRects, game: `controller.visible()`, lesson, stats; `coach` has { text, rect, buttons, compact, page, history,
 earlier }, and `coachTab` says Pip is folded to his tab; `actionBar` is the bar's mode or null, and `statusLine` a room's status
 line), `net()` (in a room: what the page recorded since the last call, for `npm run mp`), `pip()` (Pip's box, whether compact, and the boxes of the cards on screen he
@@ -126,7 +127,8 @@ class MyGame extends Controller {
 }
 ```
 
-Given: `check()` (throws `Stopped` once left), `gate()` (waits while paused), `wait(seconds)` (scaled by the speed setting; skipped in
+Given: `check()` (throws `Stopped` once left), `gate()` (waits while paused; a pause with the table showing and no pause screen or
+panel to end it resumes itself, with an error logged), `wait(seconds)` (scaled by the speed setting; skipped in
 fast mode), `think(seat, hardness)` (a robot's thinking time, with the plate's thinking dots), `levelFor(seat, partnerOfMe)`,
 `scripted(seat, state)` (the lesson's next scripted move for a robot), `script.robots = { seat: [move | (state) => move] }`, `fast`,
 `mode` ('play' | 'lesson'), `seed`.
@@ -153,14 +155,17 @@ pile stays no lower than the top of the cards it leaves until it's clear of them
   `playPose(seat, k, count, { raise, gap, scale })`, `trickPose(seat, k, count, { inset })`, `centrePose(k, count, { z, up, gap })`.
 - Moves (all awaitable): `reset(cards)`, `setFace(card, face | null)`, `shuffle(cards, rng, { show })`, `skipShuffle()`,
   `deal(order: [[seat, card]], { gap, mine })` (your cards fly up into your hand each in its turn of the deal; every card leaves the
-  deck from its top), `layFan(seat)`, `give(seat, cards)`, `play(seat, cards, poses, { face, duration, stagger, lift })` (from a fan
-  a card comes off the top, and several leave as one packet that turns over in the air: `playPacket`), `move(cards, poses | (k, n) =>
+  deck from its top), `layFan(seat)`, `give(seat, cards)`, `play(seat, cards, poses, { face, duration, stagger, lift })` (every card
+  ends exactly in its pose, landing in the order the poses' heights say, the lowest first; from a fan a card comes off the top, and
+  several leave as one packet, put in order unseen before it lifts, that turns over in the air: `playPacket`; with two packs' backs in
+  the fan they're pulled out from under it first, `slideOut`), `move(cards, poses | (k, n) =>
   pose, { duration, stagger, lift, flip: 'down' })` (each card on its own: for cards that can't meet), `glow(cards, amount)`.
 - Moves as one block, so no card passes through another (deal.test.mjs checks them every frame): `collect(cards, poses | (k, n) =>
   pose, { duration, flip: 'down' })` (a trick to its winner, plays cleared to the middle, the discards made a new stock: up clear of
   what's near, into a squared block, over as one, down into the poses; cards showing the same back each end in their own pose, so a
   stock is drawn from its top), `turnBlock(cards, { pivot, axis, angle, duration, lift })`, `spreadFlat([{ i, to }], { duration })`
-  (lying cards slide, each above the ones it lay on while they overlap: choreo.js's `Layers`), `fromTop(fan, leaving)`.
+  (lying cards slide, each above the ones it lay on while they overlap: choreo.js's `Layers`), `fromTop(fan, leaving)`,
+  `placeInFan(fan, wanted)` (cards change places unseen, each only with one showing the same back).
 - `cardsChanged` (a Set of callbacks) and `changed()`: the table shows something new (a deal, a play, a collect, a glow). Pip looks
   for his spot again.
 - Screen: `project(vec3)`, `cardRect(card) → { x, y, w, h }` (centre), `cardAt(x, y, cards)`.
@@ -194,9 +199,11 @@ goes straight to its end.
 ## Your hand — `hand/`
 
 `layout.js`: `layoutHand({ count, width, height, aspect, touch, mode, columns, keys }) → { mode, rows, cardH, cardW, strip, minStrip,
-cards: [{ x, y, rot, depth }], top }`. Modes: `arc` (one row), `rows2`, `rows3`, `columns` (by rank key). Columns that don't fit
-fall back to rows. The corner index is at least
+cards: [{ x, y, rot, depth, col?, row? }], top }`. Modes: `arc` (one row), `rows2`, `rows3`, `columns` (by rank key). Columns that
+don't fit fall back to rows. The corner index is at least
 12 CSS px and each card shows a strip at least 28 px wide on touch (18 with a mouse); rows are added before either gives.
+`liftsFor(result, selected) → px`: how far each card rises. A selected card rises by `LIFT`; in Columns the cards above it in its
+column rise with it (a column's top at most one `LIFT`), so no selected card covers another's corner (hand-cover.test.mjs).
 
 `hand.js`: `new Hand(stage, deck, root, { columns, sortKeys, columnKey })`. `set(cards)`, `add(cards, { stagger, delays, duration,
 sort, leave })` (`delays`: each card's own, as the deal's turns give them),

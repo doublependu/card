@@ -280,12 +280,15 @@ export class App {
   openSheet(back = null) {
     const sheet = this.game?.sheet?.();
     if (!sheet) return;
+    // Opened from the table (the corner button, a result card), the sheet pauses the game, and its Back resumes it whatever else
+    // Back does. Opened from the pause screen, Back goes back there, still paused.
     const wasPlaying = this.screen === 'playing';
     if (wasPlaying) this.game?.pause?.();
     this.show('sheet', h('div', { class: 'box wide' }, this.header(sheet.title ?? 'Score sheet', sheet.sub ?? ''), sheet.body,
       h('div', { class: 'row end' }, h('button', { class: 'btn', 'data-go': 'back', onclick: () => {
         if (back) back();
-        else { this.hidePanel('playing'); this.game?.resume?.(); }
+        else this.hidePanel('playing');
+        if (wasPlaying || !back) this.game?.resume?.();
       } }, 'Back'))));
   }
 
@@ -410,6 +413,7 @@ export class App {
         const res = hand.result;
         return {
           screen: app.screen,
+          paused: !!app.game?.paused,
           quality: app.quality.level,
           version: app.version,
           interactiveMs: app.interactiveMs,

@@ -4,6 +4,8 @@
 //   arc      one row in a gentle arc
 //   rows     two or three rows; each row back sits higher by 45% of a card, so its indices show above the row in front
 //   columns  one column per rank, that rank's cards stacked downwards (the climbing games only)
+// A selected card rises by LIFT. In columns, the cards above it in its column rise with it, so the column opens at the selected card
+// and the cards above keep their corners in view (liftsFor).
 // "Fits" means every card shows a strip at least `minStrip` wide (28 CSS px on touch screens, 18 with a mouse) and a corner index at
 // least 12 px tall. The index is INDEX_SHARE of the card's height, so the card is at least 12 / INDEX_SHARE tall.
 //
@@ -21,8 +23,9 @@ export const LIFT = 0.22; // how far a selected card rises, in card heights
  * opts: { count, width, height, aspect (card w/h), touch, mode ('auto'|'arc'|'rows'|'columns'), columns (allowed), keys (per card, for
  * columns: the rank key of each card in display order), groups (per card: group index, for Group's gaps), safe: { l, r, b },
  * maxShare (largest card height as a share of the screen's), reserve (cards to size for: the most the hand will hold this hand) }
- * Returns { mode, cardH, cardW, strip, rows, cards: [{ x, y, rot, depth }], top } where x, y is each card's centre (unlifted), rot
- * radians (clockwise), depth the draw order (higher on top), and top the highest y any card reaches when lifted (for the band above).
+ * Returns { mode, cardH, cardW, strip, rows, cards: [{ x, y, rot, depth, col?, row? }], top } where x, y is each card's centre
+ * (unlifted), rot radians (clockwise), depth the draw order (higher on top), col and row a card's place in Columns (row 0 at the top),
+ * and top the highest y any card reaches when lifted (for the band above).
  */
 export function layoutHand(opts) {
   const {
@@ -93,7 +96,7 @@ export function layoutHand(opts) {
         const col = order.indexOf(k);
         const row = counts.get(k);
         counts.set(k, row + 1);
-        cards.push({ x: left + col * strip, y: base + row * COLUMN_STEP * h, rot: 0, depth: col * 100 + row });
+        cards.push({ x: left + col * strip, y: base + row * COLUMN_STEP * h, rot: 0, depth: col * 100 + row, col, row });
       }
       rows = tallest;
     } else {
@@ -139,6 +142,26 @@ function countGaps(groups) {
   let g = 0;
   for (let i = 1; i < groups.length; i++) if (groups[i] !== groups[i - 1]) g++;
   return g;
+}
+
+/**
+ * How far each card rises (CSS px), for the layout `r` and `selected[i]` (is card i selected). A selected card rises by LIFT. In Columns,
+ * each selected card also raises every card above it in its column by its own lift, so the column opens below each selected card and
+ * nothing above is covered. A column's top card still rises at most one LIFT (the band above allows one): with k cards of a column
+ * selected, each opens it by LIFT / k.
+ */
+export function liftsFor(r, selected) {
+  const full = LIFT * r.cardH;
+  if (r.mode !== 'columns') return r.cards.map((_, i) => (selected[i] ? full : 0));
+  const count = new Map();
+  r.cards.forEach((c, i) => { if (selected[i]) count.set(c.col, (count.get(c.col) ?? 0) + 1); });
+  return r.cards.map((c, i) => {
+    const k = count.get(c.col);
+    if (!k) return 0;
+    let n = 0; // selected cards at or below this one in its column
+    r.cards.forEach((o, j) => { if (selected[j] && o.col === c.col && o.row >= c.row) n++; });
+    return (full / k) * n;
+  });
 }
 
 /** Is (px, py) inside a card laid out at { x, y, rot } of size w × h (with `lift` px raised)? */

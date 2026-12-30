@@ -468,7 +468,7 @@ export class BigTwoGame extends Controller {
       title: s.winner === 0 ? 'You went out!' : `${name(s.winner)} went out`,
       sub: s.winner === 0 ? 'No penalty for you: the others pay for the cards they still hold.' : `You had ${mine} card${mine === 1 ? '' : 's'} left: ${scores[0]} penalty point${scores[0] === 1 ? '' : 's'}.`,
       rows, why: loadSettings().hints || this.mode === 'lesson' ? explainHand(s, this.robots.map((r, i) => (i === 0 ? 'You' : r.name))) : null,
-      next: this.mode === 'lesson' ? 'Next' : over ? 'See the result' : 'Next hand', sheet: () => this.app.openSheet(() => { this.app.hidePanel('playing'); })
+      next: this.mode === 'lesson' ? 'Next' : over ? 'See the result' : 'Next hand', sheet: () => this.app.openSheet()
     });
     if (what === 'hidden') throw new Stopped();
   }

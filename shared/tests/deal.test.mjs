@@ -131,6 +131,58 @@ test('play: tricks played from the fans and collected to their winners, plays cl
   assert.deepEqual(failures, []);
 });
 
+/** A deal of `counts[seat]` cards to each seat, round the table from seat 1, off the top */
+function unevenOrder(top, counts) {
+  const order = [], left = counts.slice();
+  for (let k = 0, seat = 1 % counts.length; order.length < counts.reduce((a, b) => a + b, 0); k++, seat = (seat + 1) % counts.length) {
+    if (left[seat]-- > 0) order.push([seat, top[order.length]]);
+  }
+  return order;
+}
+
+test('plays from the fans: 2-8 cards (and Dou Dizhu\'s 20) end exactly in their poses, the lowest first, none passing through another, at 52, 54 and 108 cards', async () => {
+  const failures = [];
+  // [cards, seats dealt, the plays each robot makes (sizes)]
+  const tables = [
+    [52, [13, 13, 13, 13], { 1: [2, 3, 8], 2: [4, 5], 3: [6, 7] }],
+    [54, [17, 20, 17], { 1: [20], 2: [2, 3, 4, 8] }],
+    [108, [27, 27, 27, 27], { 1: [2, 3, 4, 5, 6, 7], 2: [8, 8, 8, 2], 3: [7, 6, 5, 4, 3, 2] }]
+  ];
+  for (const [count, counts, plays] of tables) {
+    for (const bend of [true, false]) {
+      const { table, deck, poses, top } = setUp(count, counts.length, { bend });
+      const misplaced = [];
+      let pick = 12345;
+      const r = await watchRun(anim, clock, { poses, deck, bendOn: bend, group: 'cards', ignore: handPairs(table) }, async () => {
+        await table.deal(unevenOrder(top, counts), { gap: 0.05 });
+        for (let round = 0; round < 6; round++) {
+          for (const [seat, sizes] of Object.entries(plays).map(([s, z]) => [Number(s), z])) {
+            const size = sizes[round];
+            if (!size) continue;
+            // Cards from anywhere in the fan, as a robot picks them by rank
+            const fan = table.fans.get(seat).slice();
+            const cards = [];
+            while (cards.length < size) { pick = (pick * 1103515245 + 12345) >>> 0; cards.push(fan.splice(pick % fan.length, 1)[0]); }
+            // Half the plays give their poses in the cards' order, half as Tractor does (by the cards' sort, the cards as chosen)
+            const sorted = cards.slice().sort((a, b) => (a % 54) - (b % 54));
+            const list = round % 2 ? cards.map((c) => table.playPose(seat, sorted.indexOf(c), size)) : cards.map((_, k) => table.playPose(seat, k, size));
+            await table.play(seat, cards, list, { duration: 0.34, stagger: 0.035 });
+            cards.forEach((c, k) => {
+              const p = deck.pose(c);
+              if (p.pos.distanceTo(list[k].pos) > 1e-6 || p.quat.angleTo(list[k].quat) > 1e-6) misplaced.push(`${count} cards, seat ${seat}, ${size} cards: card ${k} off its pose by ${(p.pos.distanceTo(list[k].pos) * 1000).toFixed(2)} mm`);
+            });
+            // The games sweep a seat's play before its next one
+            for (const c of cards) deck.set(c, { visible: false });
+          }
+        }
+      });
+      if (crossed(r)) failures.push(sayCrossings(`${count} cards, ${bend ? 'High' : 'Low'}`, r));
+      failures.push(...misplaced.slice(0, 4));
+    }
+  }
+  assert.deepEqual(failures, []);
+});
+
 test('the discards collected into a stock: each card ends in its own pose, so the stock is drawn from the top', async () => {
   const { table, deck, poses, top } = setUp(52, 4);
   const cards = top.slice(0, 6);

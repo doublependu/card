@@ -869,7 +869,7 @@ export class GuandanGame extends Controller {
       title: entry.won ? (ours ? 'You won the match!' : `${winners} won the match`) : ours ? 'Your team went out first!' : `${winners} went out first`,
       sub, rows,
       why: loadSettings().hints || this.mode === 'lesson' ? explainHand(s, entry, n, this.options) : null,
-      next: this.mode === 'lesson' ? 'Next' : over ? 'See the result' : 'Next hand', sheet: () => this.app.openSheet(() => { this.app.hidePanel('playing'); })
+      next: this.mode === 'lesson' ? 'Next' : over ? 'See the result' : 'Next hand', sheet: () => this.app.openSheet()
     });
     if (what === 'hidden') throw new Stopped();
   }
